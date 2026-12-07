@@ -1,0 +1,58 @@
+{
+  "name": "@restaurant-erp/desktop-fashion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone offline PC ERP & POS for fashion, apparel, and footwear retail",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5185 && tsc -p tsconfig.electron.json && electron .\"",
+    "dev:web": "vite",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
+    "dist:win": "pnpm build && electron-builder --win",
+    "preview": "tsc -p tsconfig.electron.json && vite build && electron .",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "vitest run"
+  },
+  "build": {
+    "appId": "com.vanoxdynamics.fashion.offline",
+    "productName": "Vanox Fashion ERP",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "dependencies": {
+    "@repo/shared-utils": "workspace:*",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "~19.2.18",
+    "@types/react-dom": "~19.2.7",
+    "@vitejs/plugin-react": "^6.2.0",
+    "concurrently": "^9.1.2",
+    "electron": "^37.2.0",
+    "electron-builder": "^26.0.12",
+    "typescript": "5.9.3",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5",
+    "wait-on": "^8.0.3"
+  }
+}

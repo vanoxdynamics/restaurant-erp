@@ -74,3 +74,7 @@ htmlcov/
 
 # Local preview console operator key (scripts/seed_platform_admin.py)
 .preview-platform-totp
+
+# Desktop app build output (installers, compiled Electron code)
+apps/desktop-fashion/release/
+apps/desktop-fashion/dist-electron/
