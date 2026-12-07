@@ -5,6 +5,7 @@ import { useEntitlements } from '@repo/api-client';
 import { LabelsScreen as ApparelLabelsScreen } from './apparel/LabelsScreen';
 import { ProductsScreen as ApparelProductsScreen } from './apparel/ProductsScreen';
 import { StockScreen as ApparelStockScreen } from './apparel/StockScreen';
+import { ProductsScreen as HardwareProductsScreen } from './hardware/ProductsScreen';
 import { StockScreen as HardwareStockScreen } from './hardware/StockScreen';
 import { MenuBuilderScreen } from './MenuBuilder';
 import { StockScreen } from './StockScreen';
@@ -47,7 +48,7 @@ export const CatalogHub: React.FC = () => {
       </View>
       <View style={{ flex: 1 }}>
         {hardware
-          ? view === 'stock' ? <HardwareStockScreen /> : <ShopModulePlaceholder kind="hardware" />
+          ? view === 'stock' ? <HardwareStockScreen /> : <HardwareProductsScreen />
           : apparel
             ? view === 'items' ? <ApparelProductsScreen /> : view === 'stock' ? <ApparelStockScreen /> : <ApparelLabelsScreen />
             : view === 'items' ? <MenuBuilderScreen /> : <StockScreen />}
@@ -56,16 +57,7 @@ export const CatalogHub: React.FC = () => {
   );
 };
 
-const ShopModulePlaceholder: React.FC<{ kind: 'apparel' | 'hardware' }> = ({ kind }) => (
-  <View style={[styles.container, styles.placeholder]}>
-    <Text style={styles.placeholderTitle}>{kind === 'apparel' ? 'Products, sizes and stock' : 'Products and their units'}</Text>
-    <Text style={styles.segmentText}>Coming soon</Text>
-  </View>
-);
-
 const styles = StyleSheet.create({
-  placeholder: { alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.xl },
-  placeholderTitle: { fontSize: 18, fontFamily: fonts.semibold, color: colors.text },
   container: { flex: 1, backgroundColor: colors.background },
   segmentWrapper: { paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   segmented: { flexDirection: 'row', backgroundColor: colors.surfaceLight, borderRadius: radii.md, padding: 3 },

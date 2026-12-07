@@ -312,6 +312,6 @@ async def list_movements(
     return [{
         "id": m.id, "product_id": m.product_id, "product_name": name, "size_spec": size_spec, "base_unit": base_unit,
         "kind": m.kind, "quantity": m.quantity, "balance_after": m.balance_after,
-        "unit_cost": m.unit_cost if user.is_manager else None, "reason": m.reason, "purchase_id": m.purchase_id,
+        "unit_cost": m.unit_cost if user.is_manager else None, "reason": m.reason, "purchase_id": m.purchase_id, "sale_id": m.sale_id, "return_id": m.return_id,
         "created_by": staff, "created_at": m.created_at,
     } for m, name, size_spec, base_unit, staff in rows], int(total or 0)

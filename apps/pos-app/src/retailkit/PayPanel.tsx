@@ -103,12 +103,14 @@ export interface PayPanelProps {
   summary?: React.ReactNode;
   /** Tenders of the module's own (store credit, on account), shown inside "Take payment". */
   extraTenders?: React.ReactNode;
+  /** More ways to pay that are keyed in by hand with a reference (cheque, bank transfer), offered beside Cash, Card and UPI. */
+  manualModes?: { mode: string; label: string; referenceLabel: string }[];
   /** Called once the sale is paid and the cashier taps Done. */
   onDone: () => void;
   doneLabel?: string;
 }
 
-export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTenders, onDone, doneLabel = 'Next sale' }) => {
+export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTenders, manualModes = [], onDone, doneLabel = 'Next sale' }) => {
   const paperMm = usePrinterSettings((s) => s.paperMm);
   const balance = sale.balance_due_paise;
   const payable = sale.status === 'unpaid' || sale.status === 'partially_paid';
@@ -121,7 +123,7 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
   const [cloudCharging, setCloudCharging] = useState(false);
   const canPrint = hasLinePrinter() || printerKind() === 'system';
 
-  const [mode, setMode] = useState<'cash' | 'card' | 'upi' | 'split'>('cash');
+  const [mode, setMode] = useState('cash');
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
   const [split, setSplit] = useState<Record<'cash' | 'card' | 'upi', { amount: string; reference: string }>>({
@@ -147,7 +149,8 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
     if (payable) setAmount(toRupees(balance));
   }, [payable, balance]);
 
-  const tender = TENDERS.find((t) => t.mode === mode);
+  const choices: { mode: string; label: string; referenceLabel?: string }[] = [...TENDERS, ...manualModes];
+  const tender = choices.find((t) => t.mode === mode);
   const viaTerminal = onTerminal && (mode === 'card' || mode === 'upi');
   const amountPaise = toPaise(amount);
   const overBalance = mode !== 'cash' && amountPaise > balance;
@@ -420,8 +423,9 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
           <Text style={styles.sectionTitle}>Take payment</Text>
           {extraTenders}
           <View style={styles.choices}>
-            {TENDERS.map((t) => (
-              <Choice key={t.mode} label={t.label} selected={mode === t.mode} onPress={() => setMode(t.mode)} />
+            {choices.map((t) => (
+              // A reference typed for one way of paying never carries over to another.
+              <Choice key={t.mode} label={t.label} selected={mode === t.mode} onPress={() => { setMode(t.mode); setReference(''); }} />
             ))}
             {onTerminal ? null : <Choice label="Split" selected={mode === 'split'} onPress={() => setMode('split')} />}
           </View>

@@ -15,8 +15,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser
-from app.core.enums import HardwareUnit
+from app.core.auth import CurrentUser, resolve_branch_id
+from app.core.enums import HardwareMovementKind, HardwareUnit
 from app.core.events import commit
 from app.models.hardware import HardwareCategory, HardwareProduct, HardwareProductUnit
 from app.modules.hardware.catalog import announce, default_fraction, flush_or_conflict, load_settings, lock_codes
@@ -24,7 +24,7 @@ from app.modules.retailkit import csvimport as kit
 from app.schemas.hardware import HardwareImportResult
 
 COLUMNS = ("name", "category", "brand", "size", "price", "wholesale_price", "min_price", "mrp", "gst_rate", "hsn", "unit",
-           "allow_fraction", "barcode", "sku", "alt_unit", "alt_factor", "alt_price", "alt_barcode")
+           "allow_fraction", "barcode", "sku", "alt_unit", "alt_factor", "alt_price", "alt_barcode", "opening_stock")
 REQUIRED = ("name", "category", "price")
 ALIASES = {
     "product": "name", "item": "name", "item_name": "name", "product_name": "name",
@@ -34,6 +34,7 @@ ALIASES = {
     "hsn_sac": "hsn", "uom": "unit", "base_unit": "unit", "loose": "allow_fraction", "fraction": "allow_fraction",
     "alternate_unit": "alt_unit", "pack_unit": "alt_unit", "alt_qty": "alt_factor", "pack_size": "alt_factor",
     "alt_rate": "alt_price", "pack_price": "alt_price", "alt_ean": "alt_barcode", "pack_barcode": "alt_barcode",
+    "stock": "opening_stock", "qty": "opening_stock", "quantity": "opening_stock", "opening_qty": "opening_stock",
 }
 UNIT_ALIASES = {
     "pc": "pcs", "piece": "pcs", "pieces": "pcs", "nos": "pcs", "no": "pcs", "each": "pcs", "unit": "pcs", "units": "pcs",
@@ -68,6 +69,7 @@ class Row:
     alt_factor: Optional[Decimal] = None
     alt_price: Optional[Decimal] = None
     alt_barcode: Optional[str] = None
+    opening_stock: Optional[Decimal] = None  # base units; only for products this import creates
     raw: Dict[str, str] = field(default_factory=dict)
 
     @property
@@ -119,6 +121,7 @@ def parse(line: int, raw: Dict[str, str]) -> Tuple[Optional[Row], List[str]]:
     alt_factor = kit.number(raw, "alt_factor", errors, places=4, positive=True)
     alt_price = kit.money(raw, "alt_price", errors)
     alt_barcode = kit.code(raw, "alt_barcode", errors)
+    opening = kit.number(raw, "opening_stock", errors, places=3)
     given = {k: bool((raw.get(k) or "").strip()) for k in ("alt_unit", "alt_factor", "alt_price", "alt_barcode")}
     if not given["alt_unit"] and (given["alt_factor"] or given["alt_price"] or given["alt_barcode"]):
         errors.add("alt_factor, alt_price and alt_barcode need an alt_unit")
@@ -131,7 +134,8 @@ def parse(line: int, raw: Dict[str, str]) -> Tuple[Optional[Row], List[str]]:
     assert name and category and price is not None
     return Row(line=line, name=name, category=category, price=price, brand=brand, size=size, wholesale_price=wholesale,
                min_price=minimum, mrp=mrp, gst_rate=gst, hsn=hsn, unit=unit, allow_fraction=fraction, barcode=barcode,
-               sku=sku, alt_unit=alt_unit, alt_factor=alt_factor, alt_price=alt_price, alt_barcode=alt_barcode, raw=raw), []
+               sku=sku, alt_unit=alt_unit, alt_factor=alt_factor, alt_price=alt_price, alt_barcode=alt_barcode,
+               opening_stock=opening if opening else None, raw=raw), []
 
 
 def _check_file(raw_rows: List[Tuple[int, Dict[str, str]]]) -> Tuple[List[Row], List[Dict[str, Any]]]:
@@ -155,8 +159,12 @@ def _check_file(raw_rows: List[Tuple[int, Dict[str, str]]]) -> Tuple[List[Row], 
     return rows, errors
 
 
-async def import_catalogue(db: AsyncSession, user: CurrentUser, text: str, dry_run: bool) -> HardwareImportResult:
+async def import_catalogue(db: AsyncSession, user: CurrentUser, text: str, dry_run: bool,
+                           branch_id: Optional[uuid.UUID] = None) -> HardwareImportResult:
+    """`opening_stock` (base units) is counted into `branch_id` (the caller's branch when left out) for new products only."""
+    from app.modules.hardware import stock as stocks
     org_id = user.organization_id
+    opening: List[Tuple[HardwareProduct, Decimal]] = []
     rows, errors = _check_file(kit.read_rows(text, aliases=ALIASES, required=REQUIRED, expected=COLUMNS))
     settings = await load_settings(db, org_id)
     await lock_codes(db, org_id)
@@ -228,6 +236,13 @@ async def import_catalogue(db: AsyncSession, user: CurrentUser, text: str, dry_r
             if not dry_run:
                 db.add(product)
             created.add(product.id)
+            if row.opening_stock:
+                whole = values["allow_fraction"] or row.opening_stock == row.opening_stock.to_integral_value()
+                if whole:
+                    opening.append((product, row.opening_stock))
+                else:  # the product is saved; only its stock is refused
+                    errors.append(kit.error_row(row.line, [f"opening_stock {row.opening_stock} must be whole {values['base_unit']}"],
+                                                row.raw, COLUMNS))
         else:
             if not dry_run:
                 for key, value in values.items():
@@ -275,6 +290,12 @@ async def import_catalogue(db: AsyncSession, user: CurrentUser, text: str, dry_r
         await db.rollback()
         return result
     await flush_or_conflict(db)  # the unit of work inserts categories, then products, then units (foreign keys)
+    if opening:
+        stock_branch = resolve_branch_id(user, branch_id)
+        levels = await stocks.lock_levels(db, stock_branch, [p.id for p, _ in opening])
+        for product, quantity in opening:
+            stocks.move(db, levels[product.id], HardwareMovementKind.COUNT, quantity, user_id=user.staff_id, reason="Opening stock (import)")
+        stocks.announce(db, stock_branch, levels)
     await announce(db, org_id, "hardware.catalog.imported",
                    {"products_created": result.products_created, "products_updated": result.products_updated})
     await commit(db)

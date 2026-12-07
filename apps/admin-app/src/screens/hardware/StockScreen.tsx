@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, colors, fonts, Input, Modal, radii, spacing, Switch, typography } from '@repo/shared-ui';
 import { formatDateTime, formatPaiseToRupees } from '@repo/shared-utils';
 import {
@@ -14,15 +14,15 @@ import {
   useReceiveHardwareStock,
   useUpdateHardwareStock,
 } from '@repo/api-client';
+import { Icon } from '../../components/Icon';
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 const money = (paise: number) => formatPaiseToRupees(paise);
-/** Digits and one decimal point (and a leading minus when `signed`): what a quantity or a price is typed as. */
-const decimal = (text: string, signed = false) => {
-  const cleaned = text.replace(signed ? /[^\d.-]/g : /[^\d.]/g, '').replace(/(?!^)-/g, '');
-  const [whole, ...rest] = cleaned.split('.');
+/** Digits and one decimal point: what a quantity or a price is typed as. */
+const decimal = (text: string) => {
+  const [whole, ...rest] = text.replace(/[^\d.]/g, '').split('.');
   return rest.length ? `${whole}.${rest.join('').slice(0, 4)}` : whole;
 };
 /** 180 -> "180", 92.5 -> "92.5", 0.333 -> "0.333" (no float noise). */
@@ -53,9 +53,9 @@ export const StockScreen: React.FC = () => {
     <View style={styles.container}>
       <View style={styles.toolbar}>
         <View style={{ flex: 1 }}>
-          <Input value={search} onChangeText={setSearch} placeholder="Search a product, size or scan a barcode" />
+          <Input value={search} onChangeText={setSearch} placeholder="Search a product, size or scan a barcode" containerStyle={styles.flush} />
         </View>
-        <Button title="Receive delivery" onPress={() => setReceiving(true)} />
+        <Button title="Receive delivery" onPress={() => setReceiving(true)} style={styles.beside} />
       </View>
       <View style={styles.summary}>
         <Text style={styles.hint}>{rows.length} products{totals.costs ? ` · worth ${money(totals.value)} at cost` : ''} · {totals.low} low or out</Text>
@@ -116,29 +116,62 @@ const Deliveries: React.FC<{ branchId: string }> = ({ branchId }) => {
   );
 };
 
+/** One tap for the usual reasons, by whether stock goes up or down; "Other" opens a box to type one. */
+const REASONS = {
+  add: ['Found extra', 'Stock count', 'Correction', 'Other'],
+  remove: ['Damaged', 'Cut and wasted', 'Stock count', 'Correction', 'Other'],
+};
+const MOVEMENT: Record<string, string> = { purchase: 'Delivery', sale: 'Sold', sale_void: 'Sale cancelled', return: 'Returned', count: 'Counted' };
+const round3 = (n: number) => Number(n.toFixed(3));
+
+const StepButton: React.FC<{ icon: 'plus' | 'minus'; label: string; onPress: () => void }> = ({ icon, label: name, onPress }) => (
+  <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={name}
+    style={({ pressed }) => [styles.step, icon === 'plus' ? styles.stepUp : styles.stepDown, pressed ? { opacity: 0.7 } : null]}>
+    <Icon name={icon} size={30} color={icon === 'plus' ? colors.success : colors.danger} />
+  </Pressable>
+);
+
 const ProductSheet: React.FC<{ branchId?: string; row: HardwareStockRow; onClose: () => void }> = ({ branchId, row, onClose }) => {
   const adjust = useAdjustHardwareStock();
   const update = useUpdateHardwareStock();
   const movements = useHardwareMovements({ branch_id: branchId, product_id: row.product_id });
   const [current, setCurrent] = useState(row);
-  const [mode, setMode] = useState<'delta' | 'counted'>('delta');
-  const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('');
+  // What the stock should be. Plus and minus move it; typing a number is a count of the shelf.
+  const [target, setTarget] = useState(qty(row.quantity));
+  const [typed, setTyped] = useState(false);
+  const [picked, setPicked] = useState('');
+  const [typedReason, setTypedReason] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
   const [low, setLow] = useState(row.low_stock_level !== undefined ? qty(row.low_stock_level) : '');
   const [cost, setCost] = useState(row.cost_price !== undefined ? rupees4(row.cost_price) : '');
   const [key, setKey] = useState(newIdempotencyKey);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setKey(newIdempotencyKey()), [mode, amount, reason]);
-  const value = parseFloat(amount);
-  const canAdjust = !Number.isNaN(value) && (mode === 'counted' ? value >= 0 : value !== 0) && reason.trim().length >= 3;
+
+  const value = parseFloat(target);
+  const change = Number.isNaN(value) ? 0 : round3(value - current.quantity);
+  const direction = change < 0 ? 'remove' : 'add';
+  useEffect(() => setPicked(typed ? 'Stock count' : REASONS[direction][0]), [direction, typed]);
+  const reason = picked === 'Other' ? typedReason : picked;
+  useEffect(() => setKey(newIdempotencyKey()), [target, typed, reason]);
+  const canAdjust = change !== 0 && reason.trim().length >= 3;
   const showCost = row.cost_price !== undefined || current.cost_price !== undefined || !!cost;
 
+  const step = (by: number) => {
+    const from = Number.isNaN(value) ? current.quantity : value;
+    // Stock sold before it was entered can be below zero; minus never takes it further down than it already is.
+    setTarget(qty(Math.max(round3(from + by), Math.min(0, current.quantity))));
+    setTyped(false);
+  };
   const save = async () => {
     setError(null);
     try {
-      setCurrent(await adjust.mutateAsync({ input: { branch_id: branchId, product_id: row.product_id, [mode]: amount, reason }, idempotencyKey: key }));
-      setAmount('');
-      setReason('');
+      const saved = await adjust.mutateAsync({ input: {
+        branch_id: branchId, product_id: row.product_id, ...(typed ? { counted: target } : { delta: String(change) }), reason,
+      }, idempotencyKey: key });
+      setCurrent(saved);
+      setTarget(qty(saved.quantity));
+      setTyped(false);
+      setTypedReason('');
     } catch (e) {
       setError(errorText(e));
     }
@@ -159,33 +192,72 @@ const ProductSheet: React.FC<{ branchId?: string; row: HardwareStockRow; onClose
       subtitle={`${qty(current.quantity)} ${row.base_unit} on hand${row.barcode ? ` · ${row.barcode}` : ''}`}
       footer={<Button title="Close" variant="secondary" onPress={onClose} />}>
       <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: spacing.md }}>
-        <View style={styles.wrap}>
-          <Button title="Add or remove" size="sm" variant={mode === 'delta' ? 'primary' : 'secondary'} onPress={() => setMode('delta')} />
-          <Button title="Count" size="sm" variant={mode === 'counted' ? 'primary' : 'secondary'} onPress={() => setMode('counted')} />
+        <View style={styles.stepper}>
+          <StepButton icon="minus" label={`Remove 1 ${row.base_unit}`} onPress={() => step(-1)} />
+          <View style={styles.stepValue}>
+            <TextInput value={target} onChangeText={(v) => { setTarget(decimal(v)); setTyped(true); }} keyboardType="decimal-pad"
+              selectTextOnFocus accessibilityLabel={`Stock in ${row.base_unit}`} style={styles.stepInput} />
+            <Text style={styles.hint}>{row.base_unit}</Text>
+          </View>
+          <StepButton icon="plus" label={`Add 1 ${row.base_unit}`} onPress={() => step(1)} />
         </View>
-        <Input label={mode === 'delta' ? `${row.base_unit} (+ to add, - to remove)` : `${row.base_unit} counted on the shelf`} value={amount}
-          onChangeText={(v) => setAmount(decimal(v, mode === 'delta'))} keyboardType="numbers-and-punctuation" />
+        <View style={styles.quick}>
+          {[-10, -5, 5, 10].map((n) => (
+            <Button key={n} title={n > 0 ? `+${n}` : `−${-n}`} size="sm" variant="secondary" onPress={() => step(n)} style={styles.mode} />
+          ))}
+        </View>
         {!row.allow_fraction ? <Text style={styles.hint}>This product is counted in whole pieces.</Text> : null}
-        <Input label="Reason" value={reason} onChangeText={setReason} placeholder={mode === 'delta' ? 'e.g. cut and wasted' : 'e.g. monthly count'} />
-        <Button title={mode === 'delta' ? 'Save adjustment' : 'Save count'} onPress={save} disabled={!canAdjust} loading={adjust.isPending} />
 
-        <View style={styles.pair}>
-          <View style={styles.field}><Input style={styles.fill} label={`Low at or below (${row.base_unit})`} value={low} onChangeText={(v) => setLow(decimal(v))} keyboardType="decimal-pad" /></View>
-          {showCost ? (
-            <View style={styles.field}><Input style={styles.fill} label={`Cost per ${row.base_unit} (₹)`} value={cost} onChangeText={(v) => setCost(decimal(v))} keyboardType="decimal-pad" /></View>
-          ) : null}
-          <Button title="Save" size="sm" variant="secondary" onPress={saveSettings} loading={update.isPending} />
-        </View>
+        {change !== 0 ? (
+          <>
+            <Text style={[styles.change, { color: change > 0 ? colors.success : colors.danger }]}>
+              {qty(current.quantity)} → {qty(value)} {row.base_unit}
+            </Text>
+            <View style={styles.wrap}>
+              {REASONS[direction].map((r) => (
+                <Button key={r} title={r} size="sm" variant={picked === r ? 'primary' : 'secondary'} onPress={() => setPicked(r)} />
+              ))}
+            </View>
+            {picked === 'Other' ? (
+              <Input label="Reason" value={typedReason} onChangeText={setTypedReason} containerStyle={styles.flush} />
+            ) : null}
+            <Button title={`${change > 0 ? 'Add' : 'Remove'} ${qty(Math.abs(change))} ${row.base_unit}`} onPress={save}
+              disabled={!canAdjust} loading={adjust.isPending} />
+          </>
+        ) : (
+          <Text style={styles.stepHint}>Tap − or +, or type what is on the shelf.</Text>
+        )}
+
+        <Button title={showSettings ? 'Hide low-stock level and cost' : 'Low-stock level and cost'} size="sm" variant="ghost"
+          onPress={() => setShowSettings((s) => !s)} />
+        {showSettings ? (
+          <View style={styles.pair}>
+            <View style={styles.field}><Input style={styles.fill} containerStyle={styles.flush} label={`Low at or below (${row.base_unit})`} value={low} onChangeText={(v) => setLow(decimal(v))} keyboardType="decimal-pad" /></View>
+            {showCost ? (
+              <View style={styles.field}><Input style={styles.fill} containerStyle={styles.flush} label={`Cost per ${row.base_unit} (₹)`} value={cost} onChangeText={(v) => setCost(decimal(v))} keyboardType="decimal-pad" /></View>
+            ) : null}
+            <Button title="Save" variant="secondary" onPress={saveSettings} loading={update.isPending} style={styles.beside} />
+          </View>
+        ) : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <Text style={styles.label}>History</Text>
         {movements.isError ? <Text style={styles.hint}>Only owners and managers see the history.</Text> : null}
-        {(movements.data?.items ?? []).slice(0, 15).map((m) => (
-          <View key={m.id} style={styles.deliveryRow}>
-            <Text style={styles.body}>{m.kind.replace('_', ' ')} {m.quantity > 0 ? `+${qty(m.quantity)}` : qty(m.quantity)} → {qty(m.balance_after)} {m.base_unit}</Text>
-            <Text style={styles.hint}>{formatDateTime(m.created_at)}{m.created_by ? ` · ${m.created_by}` : ''}{m.reason ? ` · ${m.reason}` : ''}</Text>
-          </View>
-        ))}
+        {(movements.data?.items ?? []).slice(0, 15).map((m) => {
+          const up = m.quantity > 0;
+          return (
+            <View key={m.id} style={styles.move}>
+              <View style={[styles.moveIcon, up ? styles.stepUp : styles.stepDown]}>
+                <Icon name={up ? 'plus' : 'minus'} size={16} color={up ? colors.success : colors.danger} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.body}>{MOVEMENT[m.kind] ?? (up ? 'Added' : 'Removed')} {qty(Math.abs(m.quantity))} {m.base_unit}</Text>
+                <Text style={styles.hint}>{formatDateTime(m.created_at)}{m.created_by ? ` · ${m.created_by}` : ''}{m.reason ? ` · ${m.reason}` : ''}</Text>
+              </View>
+              <Text style={styles.qty}>{qty(m.balance_after)}</Text>
+            </View>
+          );
+        })}
       </ScrollView>
     </Modal>
   );
@@ -332,6 +404,21 @@ const styles = StyleSheet.create({
   label: { ...typography.caption, color: colors.textSecondary, fontFamily: fonts.semibold },
   deliveryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', paddingVertical: 4 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
+  step: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
+  stepUp: { backgroundColor: colors.successBg },
+  stepDown: { backgroundColor: colors.dangerBg },
+  stepValue: { alignItems: 'center', minWidth: 140 },
+  stepInput: { ...typography.h2, fontSize: 36, lineHeight: 44, width: 160, textAlign: 'center', color: colors.text, borderBottomWidth: 2, borderBottomColor: colors.surfaceBorder },
+  stepHint: { ...typography.caption, color: colors.textMuted, textAlign: 'center' },
+  quick: { flexDirection: 'row', gap: spacing.sm },
+  change: { ...typography.bodyBold, textAlign: 'center' },
+  move: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 4 },
+  moveIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  mode: { flex: 1 },
+  // Inputs carry their own bottom margin; these layouts space with `gap`.
+  flush: { marginBottom: 0 },
+  beside: { minHeight: 48 },
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'flex-end' },
   field: { flexGrow: 1, flexBasis: 140, minWidth: 0 },
   fill: { width: '100%' as const, minWidth: 0 },

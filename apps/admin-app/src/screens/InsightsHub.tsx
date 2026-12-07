@@ -3,24 +3,31 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts, radii, spacing } from '@repo/shared-ui';
 import { useEntitlements } from '@repo/api-client';
 import { DayReport as ApparelDayReport, ProductSales as ApparelProductSales } from './apparel/ReportsScreen';
+import { AccountsScreen as HardwareAccountsScreen } from './hardware/AccountsScreen';
+import { DayReport as HardwareDayReport, Outstanding as HardwareOutstanding, ProductSales as HardwareProductSales } from './hardware/ReportsScreen';
 import { InsightsScreen } from './InsightsScreen';
 import { ZReportsScreen } from './ZReports';
 import { CustomersScreen } from './CustomersScreen';
 
-export type InsightsView = 'overview' | 'reports' | 'customers';
+export type InsightsView = 'overview' | 'reports' | 'customers' | 'accounts' | 'outstanding';
 
 /** Insights: the end-of-day reports (Daily reports), the business over time (Trends) and who buys (Customers), one switch apart. */
 export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: InsightsView) => void }> = ({ view, onChangeView }) => {
   // A dress shop's reports come from its own module: the day report replaces the Z-report, and sales by product and size over a
   // date range replace the trends, which read restaurant orders and bills.
-  const apparel = useEntitlements().data?.category === 'apparel';
+  // A hardware shop's the same way, plus its customer accounts (khata) and what is owed.
+  const category = useEntitlements().data?.category;
+  const apparel = category === 'apparel';
+  const hardware = category === 'hardware';
+  const shopReports = apparel || hardware;
   return (
   <View style={styles.container}>
     <View style={styles.segmentWrapper}>
       <View style={styles.segmented} accessibilityRole="tablist">
         {([
           ['reports', 'Daily reports'],
-          ['overview', apparel ? 'Sales by product' : 'Trends'],
+          ['overview', shopReports ? 'Sales by product' : 'Trends'],
+          ...(hardware ? ([['accounts', 'Accounts'], ['outstanding', 'Outstanding']] as const) : []),
           ['customers', 'Customers'],
         ] as const).map(([key, label]) => (
           <Pressable
@@ -36,8 +43,11 @@ export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: In
       </View>
     </View>
     <View style={{ flex: 1 }}>{view === 'overview'
-      ? (apparel ? <ApparelProductSales /> : <InsightsScreen />)
-      : view === 'reports' ? (apparel ? <ApparelDayReport /> : <ZReportsScreen />) : <CustomersScreen />}</View>
+      ? (apparel ? <ApparelProductSales /> : hardware ? <HardwareProductSales /> : <InsightsScreen />)
+      : view === 'reports' ? (apparel ? <ApparelDayReport /> : hardware ? <HardwareDayReport /> : <ZReportsScreen />)
+      : view === 'accounts' && hardware ? <HardwareAccountsScreen />
+      : view === 'outstanding' && hardware ? <HardwareOutstanding />
+      : <CustomersScreen />}</View>
   </View>
   );
 };

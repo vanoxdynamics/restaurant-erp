@@ -115,7 +115,7 @@ is the sum of entered quantity x entered unit cost, so it can differ by paise fr
 ### `hardware_ledger_entries` (Scope: organization)
 
 Append-only, no `updated_at`. `organization_id`, `customer_id`, `branch_id`, `kind` (`opening`, `sale`, `receipt`, `return`,
-`adjustment`), `amount` (signed; positive increases what the customer owes), `balance_after`, `sale_id` null, `payment_id` null,
+`adjustment`), `amount` (signed; positive increases what the customer owes), `balance_after`, `sale_id` null, `receipt_id` null,
 `return_id` null, `note` String(500) null, `created_by_id`, `created_at`. Index on (`customer_id`, `created_at`).
 
 Every change to `hardware_accounts.balance` writes exactly one ledger entry in the same transaction, with the account row
@@ -146,20 +146,23 @@ default 0; see 3.7).
 
 ### `hardware_payments` (Scope: branch)
 
-`PaymentColumns` (`app/models/payment_columns.py`, re-exported by `retailkit.tenders`), plus `branch_id`, `sale_id` FK null,
-`customer_id` FK null. `payment_mode` is one of `cash`, `card`, `upi`, `cheque`, `bank_transfer` (enum `HardwarePaymentMode`).
-Check: exactly one of `sale_id` and `customer_id` is set. A row with `sale_id` is a tender on a sale; a row with `customer_id` is
-money received against an account.
+Tenders on a sale only. `PaymentColumns` (`app/models/payment_columns.py`, re-exported by `retailkit.tenders`), plus
+`branch_id` and `sale_id` FK (not null). `payment_mode` is one of `cash`, `card`, `upi`, `cheque`, `bank_transfer` (enum
+`HardwarePaymentMode`). Unique on (`sale_id`, `idempotency_key`) as in apparel.
 
-Two partial unique indexes for idempotency, because the apparel index on (`sale_id`, `idempotency_key`) does not cover rows
-whose `sale_id` is null: (`sale_id`, `idempotency_key`) where both are not null, and (`customer_id`, `idempotency_key`) where
-both are not null.
+### `hardware_account_receipts` (Scope: branch)
+
+Money received against an account, not tied to any sale. `branch_id`, `customer_id` FK, `amount` Numeric(12,2) > 0,
+`payment_mode` (`HardwarePaymentMode`), `reference_id` String(100) null, `shift_id` null (the cashier's open shift),
+`idempotency_key`, `created_by_id`, `created_at`. Unique on (`customer_id`, `idempotency_key`). Rows are never edited; a mistake
+is corrected with an account adjustment.
 
 ### `hardware_estimates` (Scope: branch) and `hardware_estimate_lines` (Scope: branch)
 
 Estimate header: `branch_id`, `estimate_number` (from `next_document_number(db, branch, "estimate")`), `business_date`,
-`valid_until`, `customer_id` null, `party_name` String(150) null and `party_phone` String(15) null (for a walk-in quote without
-a customer record), `price_tier`, the same total columns as a sale, `is_interstate`, `status` (`open`, `converted`, `cancelled`),
+`valid_until` (printed only, not enforced), `customer_id` null, `party_name` String(150) null and `party_phone` String(15) null
+(for a walk-in quote without a customer record), `price_tier`, the same total columns as a sale, `is_interstate`, `status`
+(`open`, `converted`, `cancelled`),
 `converted_sale_id` null, `notes`, `created_by_id`.
 
 Estimate lines: the same columns as sale lines, without `returned_base_quantity`.
@@ -257,8 +260,8 @@ apparel.
 ### 3.6 Money received against an account
 
 `POST /hardware/accounts/{customer_id}/receipts` with `amount`, `payment_mode`, optional `reference_id`. It inserts a
-`hardware_payments` row with `customer_id` set (and the cashier's open shift), adds a `receipt` ledger entry with a negative
-amount, and reduces the balance. It is not tied to particular invoices. Idempotent. Card-terminal receipts are out of scope;
+`hardware_account_receipts` row (with the cashier's open shift), adds a `receipt` ledger entry with a negative amount, and
+reduces the balance. It is not tied to particular invoices. Idempotent. Card-terminal receipts are out of scope;
 card and UPI are recorded by hand with a reference.
 
 ### 3.7 Voiding and returns
@@ -274,9 +277,8 @@ card and UPI are recorded by hand with a reference.
   - Restocked goods return their base quantity.
   - `refund_mode = 'cash'` pays cash out. `refund_mode = 'account'` adds a `return` ledger entry with a negative amount and
     needs a customer with an account. There is no store credit in this module.
-- A return of a sale that was charged to account must use `refund_mode = 'account'` for the part up to the sale's
-  **amount still on account**, defined as `sale.on_account_amount` minus the refunds already credited to the account for
-  that sale. Receipts are not tied to invoices, so they do not reduce it. Any remainder may be refunded in either mode.
+- A return of a sale with any `on_account_amount` above zero is refunded wholly to the account (`refund_mode` is forced to
+  `account`). Cash refunds are only for sales paid entirely by tender.
 
 ### 3.8 Estimates
 
@@ -284,15 +286,15 @@ card and UPI are recorded by hand with a reference.
   quantity, price and tax rules and stores the result. It moves no stock and takes no number from the invoice series.
 - `PATCH /hardware/estimates/{id}` replaces the lines and recomputes, while `open`.
 - `POST /hardware/estimates/{id}/convert` creates a sale from the estimate **at the estimate's prices**, in one transaction,
-  and marks the estimate `converted`. Refused when the estimate is not `open` or `valid_until` has passed
-  (`code="estimate_expired"`). Refused when the estimate has no `customer_id` and the request does not confirm a walk-in sale.
-- `POST /hardware/estimates/{id}/copy` makes a new open estimate with the same lines at **today's** prices. This is how an
-  expired quote is renewed.
+  and marks the estimate `converted`. Refused when the estimate is not `open`. The sale takes the estimate's customer, or is a
+  walk-in sale when it has none. `valid_until` is printed for the customer but not checked; to requote at today's prices, the
+  cashier edits the estimate and re-adds the lines.
 - `POST /hardware/estimates/{id}/cancel`.
 
 ### 3.9 Cash-day source
 
-Net cash = successful cash payments on sales + cash receipts against accounts - cash refunds on returns.
+Net cash = successful cash payments on sales (`hardware_payments`) + cash receipts against accounts
+(`hardware_account_receipts`) - cash refunds on returns.
 
 ### 3.10 Who may do what
 
@@ -324,7 +326,7 @@ All under `/api/v1/hardware`.
 | `POST /sales/{id}/charge-to-account` | Put the balance on the customer's account. |
 | `POST /sales/{id}/void` | Void. |
 | `GET /sales/{id}/receipt?format=rows\|text\|html\|a4&paper_mm=` | Thermal bill, or an A4 tax invoice (section 6). |
-| `POST /estimates`, `GET /estimates`, `GET /estimates/{id}`, `PATCH /estimates/{id}`, `POST /estimates/{id}/convert`, `.../copy`, `.../cancel`, `GET /estimates/{id}/receipt` | Estimates. |
+| `POST /estimates`, `GET /estimates`, `GET /estimates/{id}`, `PATCH /estimates/{id}`, `POST /estimates/{id}/convert`, `.../cancel`, `GET /estimates/{id}/receipt` | Estimates. |
 | `GET /accounts` | Customers with accounts: `search`, `owing_only`. Managers only. |
 | `GET /accounts/{customer_id}`, `PUT /accounts/{customer_id}` | Read (creates nothing) and create or update tier, limit, state code, active. |
 | `POST /accounts/{customer_id}/opening-balance` | Once, when the account has no ledger entries. |
@@ -370,7 +372,7 @@ One row per product. Columns: `name`, `category`, `brand`, `size`, `price`, `who
 
 For one branch and business date: sales count and totals (taxable value, CGST, SGST, IGST, round-off, grand total); tax summary
 by rate; payments by mode on sales; **charged to account today**; **received against accounts today** by mode; returns by
-refund mode; net cash (3.9); open estimates created today; top 10 products by value.
+refund mode; net cash (3.9); estimates made today (cancelled ones left out); top 10 products by value.
 
 ---
 
@@ -385,7 +387,7 @@ refund mode; net cash (3.9); open estimates created today; top 10 products by va
 | `QuantitySheet.tsx` | Opens when a product is tapped or scanned: unit chips (base unit and alternate units, with the price of each), a number pad for the quantity (decimals only when allowed), and an editable rate. Shows the line total and, for managers, the floor price for the chosen unit (3.2). Modelled on `retail/WeightSheet.tsx`. |
 | `hardwareCartStore.ts` | Cart keyed by product and unit. |
 | `PayScreen.tsx` | Sale summary plus `retailkit/PayPanel` with the hardware `TenderApi`. Adds "On account", shown when the customer has an account, with the current balance and limit. `PayPanel` offers cash, card and UPI only; cheque and bank transfer are added by this screen as hand-recorded tenders with a reference (no change given). |
-| `EstimatesScreen.tsx` | List of open estimates with search; open one to edit (loads it into the cart), print, convert to a sale, copy or cancel. |
+| `EstimatesScreen.tsx` | List of open estimates with search; open one to edit (loads it into the cart), print, convert to a sale or cancel. |
 | `AccountsScreen.tsx` | Find a customer, see the balance, take a receipt, print a statement. Cashiers see one customer at a time; the full list is for managers. |
 | `ReturnsScreen.tsx` | As in apparel, with decimal quantities and "Refund in cash" or "Credit the account". |
 | `DayScreen.tsx` | The day report for managers. |
@@ -411,8 +413,8 @@ refund mode; net cash (3.9); open estimates created today; top 10 products by va
 | **H2 Stock** | Stock, purchases in any unit, adjustments, counts, ledger. Admin `StockScreen`. | Receiving 2 coils adds 180 m at the right cost per metre; ledger balances are right; cost hidden from cashiers. |
 | **H3 Sales** | Quantity, price and tax rules; sales; tenders; void; thermal receipt; cash-day source. No screens. | Every row of the worked examples passes; a price below the floor needs a PIN and is audited, also when reached through a line discount; a coil at its listed price needs no PIN; an interstate sale stores IGST only. |
 | **H4 Counter** | POS `HardwareApp`, `SaleScreen`, `QuantitySheet`, `PayScreen`, day end. | In the browser: sell 2.5 m and 1 coil of the same cable plus half a box of screws, change one rate, pay by UPI, print, and see stock fall by 92.5 m and 50 pcs. |
-| **H5 Estimates** | Estimates end to end, POS `EstimatesScreen`, printed estimate. | Save an estimate, edit it, print it, convert it to a sale at the quoted prices after the product's price has changed; an expired estimate is refused and can be copied. |
-| **H6 Accounts** | Accounts, ledger, charge to account, receipts, statement, outstanding report. POS `AccountsScreen`, admin `AccountsScreen`. | A sale part-paid in cash and the rest on account is `paid` with the right ledger entry; a charge over the limit needs a PIN; a cash receipt lowers the balance and raises expected cash; the statement's closing balance equals the account balance. |
+| **H5 Accounts** | Accounts, ledger, charge to account, receipts, statement, outstanding report. POS `AccountsScreen`, admin `AccountsScreen`. | A sale part-paid in cash and the rest on account is `paid` with the right ledger entry; a charge over the limit needs a PIN; a cash receipt lowers the balance and raises expected cash; the statement's closing balance equals the account balance. |
+| **H6 Estimates** | Estimates end to end, POS `EstimatesScreen`, printed estimate. | Save an estimate, edit it, print it, and convert it to a sale at the quoted prices after the product's price has changed; a converted or cancelled estimate cannot be converted again. |
 | **H7 Returns, A4 invoice, reports** | Returns, A4 tax invoice, day report, sales by product. POS `ReturnsScreen`, `DayScreen`; admin `ReportsScreen`. | A return of 10 m from a 1-coil line restocks 10 m and credits the right proportion; the A4 invoice for an interstate business buyer shows IGST and an HSN summary that adds up; the day report matches the day's rows in a mixed test. |
 
 ## 10. Tests to write (minimum)
@@ -430,6 +432,7 @@ for the pure quantity and price functions.
 - Charge to account: partial charge leaves the sale `partially_paid`; refused while a terminal payment is pending.
 - Receipts against an account with the same idempotency key create one payment and one ledger entry.
 - Returns in a unit other than the one sold (10 m from a coil line); the last return of a line refunds exactly its remainder.
+- A return of a sale with any amount on account is credited to the account even when cash is requested.
 - Ledger integrity: after any sequence of charges, receipts, returns and adjustments, the last `balance_after` equals
   `account.balance`, and the sum of entry amounts equals the balance.
 - Two concurrent charges against one account cannot both pass a limit that only allows one.
@@ -441,5 +444,6 @@ for the pure quantity and price functions.
 ## 11. Out of scope for this module
 
 Product variants, serial numbers and warranty, batch tracking, delivery challans and e-way bills, e-invoicing, purchase orders
-and supplier ledgers, interest on overdue balances, payment reminders by SMS or WhatsApp, invoice-wise settlement of receipts,
+and supplier ledgers, interest on overdue balances, payment reminders by SMS or WhatsApp, invoice-wise settlement of receipts, estimate expiry
+and copying an estimate at today's prices, splitting one return between cash and account,
 multiple price lists beyond retail and wholesale, card-terminal receipts against accounts, stock transfers between branches.

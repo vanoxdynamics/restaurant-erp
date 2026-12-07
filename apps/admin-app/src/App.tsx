@@ -20,6 +20,7 @@ import { colors, radii, spacing, typography, fonts } from '@repo/shared-ui';
 import { Icon } from './components/Icon';
 import { LivePulseScreen } from './screens/LivePulse';
 import { TodayScreen as ApparelTodayScreen } from './screens/apparel/TodayScreen';
+import { DayReport as HardwareDayReport } from './screens/hardware/ReportsScreen';
 import { FloorObserverScreen } from './screens/FloorObserverScreen';
 import { CatalogHub } from './screens/CatalogHub';
 import { VoidApprovalsScreen } from './screens/VoidApprovals';
@@ -93,8 +94,9 @@ export function AdminAppMain(): React.JSX.Element {
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'LivePulse':
-        // A dress shop's sales are in its own module, which the live pulse (orders, bills, tables) does not read.
+        // Dress and hardware shops keep their sales in their own modules, which the live pulse (orders, bills, tables) does not read.
         if (entitlements.data?.category === 'apparel') return <ApparelTodayScreen />;
+        if (entitlements.data?.category === 'hardware') return <HardwareDayReport />;
         return <LivePulseScreen onNavigateToTab={handleNavigateFromScreen} hasKitchenScreen={hasKitchenScreen} />;
       case 'Insights':
         return <InsightsHub view={insightsView} onChangeView={setInsightsView} />;

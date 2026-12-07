@@ -172,6 +172,36 @@ class HardwarePriceTier(StrEnum):
     WHOLESALE = "wholesale"
 
 
+class HardwarePaymentMode(StrEnum):
+    """How a hardware sale is paid, or money is received against an account. Cheque and bank transfer are keyed in by hand."""
+    CASH = "cash"
+    CARD = "card"
+    UPI = "upi"
+    CHEQUE = "cheque"
+    BANK_TRANSFER = "bank_transfer"
+
+
+class HardwareRefundMode(StrEnum):
+    """What a hardware customer gets for returned goods. There is no store credit: an account is credited instead."""
+    CASH = "cash"
+    ACCOUNT = "account"
+
+
+class HardwareLedgerKind(StrEnum):
+    """Why a hardware customer's account balance changed."""
+    OPENING = "opening"
+    SALE = "sale"  # part of a sale charged to the account
+    RECEIPT = "receipt"  # money received
+    RETURN = "return"  # goods returned, credited to the account
+    ADJUSTMENT = "adjustment"
+
+
+class HardwareEstimateStatus(StrEnum):
+    OPEN = "open"
+    CONVERTED = "converted"
+    CANCELLED = "cancelled"
+
+
 class ItemUnit(StrEnum):
     """The unit an item is priced and sold in. Quantities are decimals (3 places), so 0.750 kg is a normal quantity."""
     PIECE = "pcs"

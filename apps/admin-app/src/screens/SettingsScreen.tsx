@@ -5,6 +5,7 @@ import { useEntitlements, type BusinessSettings } from '@repo/api-client';
 import { StaffRole } from '@repo/shared-utils';
 import { BusinessProfileCard } from '../components/BusinessProfileCard';
 import { SettingsCard as ApparelSettingsCard } from './apparel/SettingsCard';
+import { SettingsCard as HardwareSettingsCard } from './hardware/SettingsCard';
 import { Icon } from '../components/Icon';
 import { useAuthStore } from '../stores/authStore';
 
@@ -48,6 +49,13 @@ export const SettingsScreen: React.FC = () => {
         <>
           <Text style={styles.sectionTitle}>Dress shop</Text>
           <ApparelSettingsCard canEdit={currentUser?.role === StaffRole.OWNER || currentUser?.role === StaffRole.MANAGER} />
+        </>
+      ) : null}
+
+      {business?.category === 'hardware' ? (
+        <>
+          <Text style={styles.sectionTitle}>Hardware shop</Text>
+          <HardwareSettingsCard canEdit={currentUser?.role === StaffRole.OWNER || currentUser?.role === StaffRole.MANAGER} />
         </>
       ) : null}
 

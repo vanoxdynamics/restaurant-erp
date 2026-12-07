@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { BackHandler, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { colors, fonts, radii, spacing, typography } from '@repo/shared-ui';
 import { Icon } from './Icon';
 import { useSessionStore } from '../stores/sessionStore';
@@ -17,6 +17,16 @@ export const TopBar: React.FC<TopBarProps> = ({ title, subtitle, onBack, right }
   const lock = useSessionStore((s) => s.lock);
   // On handhelds the title needs the room; the Lock button still names the user for screen readers.
   const compact = useWindowDimensions().width < 600;
+
+  // Android's back button does what the back arrow does. Without an arrow (home screens) it leaves the app as usual.
+  useEffect(() => {
+    if (!onBack || Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      onBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onBack]);
 
   return (
     <View style={styles.bar}>

@@ -37,6 +37,16 @@ from app.models.apparel import (
     ApparelVariant,
 )
 from app.models.hardware import (
+    HardwareAccount,
+    HardwareAccountReceipt,
+    HardwareEstimate,
+    HardwareEstimateLine,
+    HardwareLedgerEntry,
+    HardwarePayment,
+    HardwareReturn,
+    HardwareReturnLine,
+    HardwareSale,
+    HardwareSaleLine,
     HardwareCategory,
     HardwareProduct,
     HardwareProductUnit,
@@ -47,6 +57,16 @@ from app.models.hardware import (
 )
 
 __all__ = [
+    "HardwareAccount",
+    "HardwareAccountReceipt",
+    "HardwareEstimate",
+    "HardwareEstimateLine",
+    "HardwareLedgerEntry",
+    "HardwarePayment",
+    "HardwareReturn",
+    "HardwareReturnLine",
+    "HardwareSale",
+    "HardwareSaleLine",
     "HardwareCategory",
     "HardwareProduct",
     "HardwareProductUnit",
