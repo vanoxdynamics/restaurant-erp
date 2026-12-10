@@ -1,6 +1,9 @@
+import ipaddress
+import re
+import uuid
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, List, Literal
+from typing import Annotated, Dict, List, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import field_validator, model_validator
@@ -70,6 +73,11 @@ class Settings(BaseSettings):
     PINELABS_TIMEOUT_SECONDS: float = 15.0
     PINELABS_MIN_AMOUNT: Decimal = Decimal("1")  # Pine Labs: no terminal request under Rs 1
 
+    # Worldline terminals post each transaction to us (see modules/worldline). An empty token switches the endpoint off.
+    WORLDLINE_PUSH_TOKEN: str = ""  # secret part of the URL given to Worldline: 32+ characters, never commit it
+    WORLDLINE_ALLOWED_IPS: Annotated[List[str], NoDecode] = []  # addresses or CIDRs; empty = any
+    WORLDLINE_TERMINALS: Annotated[Dict[str, uuid.UUID], NoDecode] = {}  # "TID=branch-uuid,TID=branch-uuid"
+
     # Business rules
     DEFAULT_TIMEZONE: str = "Asia/Kolkata"
     DISCOUNT_APPROVAL_THRESHOLD_PERCENT: Decimal = Decimal("10")
@@ -124,6 +132,32 @@ class Settings(BaseSettings):
         for cidr in v:
             ipaddress.ip_network(cidr, strict=False)
         return v
+
+    @field_validator("WORLDLINE_PUSH_TOKEN")
+    @classmethod
+    def validate_worldline_token(cls, v: str) -> str:
+        if v and not re.fullmatch(r"[A-Za-z0-9_-]{32,}", v):
+            raise ValueError("WORLDLINE_PUSH_TOKEN must be 32 or more letters, digits, '-' or '_'")
+        return v
+
+    @field_validator("WORLDLINE_ALLOWED_IPS", mode="before")
+    @classmethod
+    def assemble_worldline_ips(cls, v: object) -> List[str]:
+        items = v.split(",") if isinstance(v, str) else list(v)  # type: ignore[call-overload]
+        cidrs = [str(i).strip() for i in items if str(i).strip()]
+        for cidr in cidrs:
+            ipaddress.ip_network(cidr, strict=False)
+        return cidrs
+
+    @field_validator("WORLDLINE_TERMINALS", mode="before")
+    @classmethod
+    def assemble_worldline_terminals(cls, v: object) -> object:
+        if not isinstance(v, str):
+            return v
+        pairs = [item.partition("=") for item in v.split(",") if item.strip()]
+        if any(not tid.strip() or not branch.strip() for tid, _, branch in pairs):
+            raise ValueError("WORLDLINE_TERMINALS must look like TID=branch-uuid,TID=branch-uuid")
+        return {tid.strip().upper(): branch.strip() for tid, _, branch in pairs}
 
     @field_validator("DEFAULT_TIMEZONE")
     @classmethod

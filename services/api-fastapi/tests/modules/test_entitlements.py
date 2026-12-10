@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.entitlements import compute_entitlements, invalidate_entitlements
-from app.core.modules import CORE_MODULES, resolve_dependencies
+from app.core.modules import core_modules_for, resolve_dependencies
 from app.models import Organization, OrganizationModule, Plan, PlanModule, Subscription
 from tests import factories
 from tests.factories import auth_headers
@@ -104,7 +104,7 @@ async def test_override_expiry_bounds_cache_validity(db, org):
 async def test_core_module_cannot_be_disabled(db, org):
     db.add(OrganizationModule(organization_id=org.id, module_key="pos", enabled=False))
     await db.commit()
-    assert CORE_MODULES <= (await compute_entitlements(db, org.id)).modules
+    assert core_modules_for(org.category) <= (await compute_entitlements(db, org.id)).modules
 
 
 def test_dependencies_are_pruned():
@@ -167,7 +167,7 @@ async def test_missing_subscription_fails_closed(client, db, owner, org):
     await db.delete(sub)
     await db.commit()
     ent = await compute_entitlements(db, org.id)
-    assert ent.access == "read_only" and ent.modules == CORE_MODULES
+    assert ent.access == "read_only" and ent.modules == core_modules_for(org.category)
     r = await client.post(f"{API}/floor/branches", json={"name": "X", "code": "XX1"}, headers=auth_headers(owner))
     assert r.status_code == 403 and r.json()["error"]["code"] == "subscription_inactive"
 

@@ -51,7 +51,7 @@ async def test_owner_sees_only_own_org_branches(client, owner, branch, other_bra
 
 async def test_owner_cannot_touch_other_orgs_branch(client, owner, branch_b):
     headers = auth_headers(owner)
-    assert (await client.get(f"{API}/floor/branches/{branch_b.id}", headers=headers)).status_code == 404
+    assert (await client.patch(f"{API}/floor/branches/{branch_b.id}", json={"name": "Taken"}, headers=headers)).status_code == 404
     assert (await client.get(f"{API}/floor/branches/{branch_b.id}/floors", headers=headers)).status_code == 404
     r = await client.get(f"{API}/analytics/kpis/live", params={"branch_id": str(branch_b.id)}, headers=headers)
     assert r.status_code in (403, 404)
@@ -67,7 +67,8 @@ async def test_created_branch_belongs_to_callers_org(client, db, owner, owner_b,
     assert created in {b["id"] for b in mine.json()}
     theirs = await client.get(f"{API}/floor/branches", headers=auth_headers(owner_b))
     assert created not in {b["id"] for b in theirs.json()}
-    assert (await client.get(f"{API}/floor/branches/{created}", headers=auth_headers(owner_b))).status_code == 404
+    r = await client.patch(f"{API}/floor/branches/{created}", json={"name": "Taken"}, headers=auth_headers(owner_b))
+    assert r.status_code == 404
 
 
 async def test_staff_isolated_between_orgs(client, owner, branch, owner_b, branch_b):

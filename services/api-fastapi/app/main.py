@@ -38,6 +38,7 @@ from app.modules.platform.router import auth_router as platform_auth_router
 from app.modules.platform.security_router import router as platform_security_router
 from app.modules.platform.router import router as platform_router
 from app.modules.staff import router as staff_router
+from app.modules.worldline.router import router as worldline_router
 from app.realtime import realtime_manager
 from app.realtime import router as realtime_router
 
@@ -149,6 +150,7 @@ app.include_router(kots_station_router, prefix=settings.API_V1_STR)
 app.include_router(kots_router, prefix=settings.API_V1_STR)
 app.include_router(billing_router, prefix=settings.API_V1_STR)
 app.include_router(pinelabs_cloud_router, prefix=settings.API_V1_STR)
+app.include_router(worldline_router, prefix=settings.API_V1_STR)
 app.include_router(business_router, prefix=settings.API_V1_STR)
 app.include_router(devices_router, prefix=settings.API_V1_STR)
 app.include_router(staff_router, prefix=settings.API_V1_STR)
