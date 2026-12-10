@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { Button, Card, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
+import { Button, Card, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { ApiError, useBusinessProfile, useUpdateBusinessProfile } from '@repo/api-client';
 
 /** Logos are shrunk to this width before upload: plenty for a 58/80 mm bill, and well under the 500 KB limit. */
@@ -144,16 +144,16 @@ export const BusinessProfileCard: React.FC<{ canEdit: boolean }> = ({ canEdit })
 
 const styles = StyleSheet.create({
   card: { gap: spacing.lg },
-  fieldLabel: { ...typography.caption, color: colors.text, fontFamily: fonts.semibold, marginBottom: spacing.xs },
+  fieldLabel: { ...typography.caption, color: colors.text, ...fontFace.semibold, marginBottom: spacing.xs },
   logoBlock: { alignItems: 'flex-start', gap: spacing.md },
   logo: { width: 96, height: 96, borderRadius: radii.md, backgroundColor: colors.surfaceLight },
   logoEmpty: {
     alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: colors.primary, borderStyle: 'dashed',
   },
   logoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
-  addPlus: { fontSize: 28, lineHeight: 30, color: colors.primary, fontFamily: fonts.semibold },
-  addText: { ...typography.caption, color: colors.primary, fontFamily: fonts.semibold },
-  name: { ...typography.bodyBold, color: colors.text, fontFamily: fonts.semibold },
+  addPlus: { fontSize: 28, lineHeight: 30, color: colors.primary, ...fontFace.semibold },
+  addText: { ...typography.caption, color: colors.primary, ...fontFace.semibold },
+  name: { ...typography.bodyBold, color: colors.text, ...fontFace.semibold },
   hint: { ...typography.caption, color: colors.textSecondary },
-  message: { ...typography.caption, color: colors.danger, fontFamily: fonts.semibold },
+  message: { ...typography.caption, color: colors.danger, ...fontFace.semibold },
 });

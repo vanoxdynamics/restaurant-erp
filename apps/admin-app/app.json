@@ -10,7 +10,12 @@
     },
     "plugins": [
       "expo-font",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
       [
         "expo-image-picker",
         {
@@ -19,6 +24,12 @@
           "microphonePermission": false
         }
       ]
-    ]
+    ],
+    "owner": "vanox-dynamics",
+    "extra": {
+      "eas": {
+        "projectId": "5ef4b2ac-f165-4deb-8c02-fbf99a6d22a4"
+      }
+    }
   }
 }

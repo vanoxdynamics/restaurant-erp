@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fonts, radii, spacing } from '@repo/shared-ui';
+import { colors, radii, spacing, fontFace } from '@repo/shared-ui';
 import { useEntitlements } from '@repo/api-client';
 import { LabelsScreen as ApparelLabelsScreen } from './apparel/LabelsScreen';
 import { ProductsScreen as ApparelProductsScreen } from './apparel/ProductsScreen';
@@ -63,6 +63,6 @@ const styles = StyleSheet.create({
   segmented: { flexDirection: 'row', backgroundColor: colors.surfaceLight, borderRadius: radii.md, padding: 3 },
   segment: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm },
   segmentActive: { backgroundColor: colors.surface },
-  segmentText: { fontSize: 13, fontFamily: fonts.medium, color: colors.textSecondary },
-  segmentTextActive: { color: colors.text, fontFamily: fonts.semibold },
+  segmentText: { fontSize: 13, ...fontFace.medium, color: colors.textSecondary },
+  segmentTextActive: { color: colors.text, ...fontFace.semibold },
 });

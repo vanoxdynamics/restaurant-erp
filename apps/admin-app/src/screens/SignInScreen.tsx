@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
-import { Button, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
+import { Button, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { ApiError } from '@repo/api-client';
 import { useAuthStore } from '../stores/authStore';
 
@@ -97,7 +97,7 @@ const styles = StyleSheet.create({
   logoText: {
     color: colors.textInverse,
     fontSize: 22,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
   title: {
     ...typography.h1,

@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { colors, fonts, radii, spacing, typography } from '@repo/shared-ui';
+import { colors, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { TableStatus } from '@repo/shared-utils';
 import { DiningTable, useFloorLayout } from '@repo/api-client';
 import { TableCard } from '../components/TableCard';
 import { QueryState } from '../components/QueryState';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const LEGEND: { status: TableStatus; label: string; color: string }[] = [
   { status: TableStatus.AVAILABLE, label: 'Available', color: colors.available },
@@ -93,7 +94,7 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   header: {
     marginBottom: spacing.lg,
@@ -121,7 +122,7 @@ const styles = StyleSheet.create({
   },
   pillTextActive: {
     color: colors.primary,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
   },
   legend: {
     flexDirection: 'row',

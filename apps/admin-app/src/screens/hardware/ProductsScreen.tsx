@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
-import { Button, colors, fonts, Input, Modal, radii, spacing, Switch, typography } from '@repo/shared-ui';
+import { Button, colors, Input, Modal, radii, spacing, Switch, typography, fontFace } from '@repo/shared-ui';
 import {
   ApiError, HARDWARE_UNITS, HardwareProduct, HardwareProductInput, HardwareUnitInput, hardwareApi, useHardwareCategories,
   useHardwareProducts, useHardwareSettings,
@@ -9,6 +9,7 @@ import {
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
 import { ImportSheet } from './ImportSheet';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const MEASURED = ['kg', 'g', 'm', 'ft', 'sqft', 'l', 'ml'];
 const rupees = (n?: number) => (n === undefined ? '' : String(n));
@@ -270,8 +271,8 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radii.full, borderWidth: 1, borderColor: colors.surfaceBorder },
   chipOn: { borderColor: colors.primary, backgroundColor: colors.primaryGlow },
   chipText: { ...typography.caption, color: colors.textSecondary },
-  chipTextOn: { color: colors.primary, fontFamily: fonts.semibold },
-  list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xl, gap: spacing.xs },
+  chipTextOn: { color: colors.primary, ...fontFace.semibold },
+  list: { paddingHorizontal: spacing.xl, gap: spacing.xs, paddingBottom: BOTTOM_BAR_CLEARANCE },
   row: {
     flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.surface,
     borderWidth: 1, borderColor: colors.surfaceBorder,
@@ -285,5 +286,5 @@ const styles = StyleSheet.create({
   cellSmall: { flexBasis: 120, flexGrow: 1 },
   unitCard: { gap: spacing.xs, padding: spacing.md, borderRadius: radii.md, borderWidth: 1, borderColor: colors.surfaceBorder },
   inlineAdd: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm, flexWrap: 'wrap', paddingHorizontal: spacing.xl },
-  error: { ...typography.caption, color: colors.danger, fontFamily: fonts.semibold },
+  error: { ...typography.caption, color: colors.danger, ...fontFace.semibold },
 });

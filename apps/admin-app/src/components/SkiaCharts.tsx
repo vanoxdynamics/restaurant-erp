@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Card, colors, radii, SectionHeader, spacing, typography, fonts } from '@repo/shared-ui';
+import { Card, colors, radii, SectionHeader, spacing, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
 
 export interface HourlySalesPoint {
@@ -219,28 +219,28 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   barValue: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 11,
     color: colors.textMuted,
     marginBottom: 4,
   },
   barValuePeak: {
     color: colors.primary,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
   bar: {
     width: 12,
     borderRadius: radii.sm,
   },
   hourLabel: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textMuted,
     marginTop: 6,
   },
   hourLabelPeak: {
     color: colors.text,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
   stack: {
     flexDirection: 'row',

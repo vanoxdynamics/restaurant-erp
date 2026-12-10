@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, ViewStyle, Pressable, StyleProp } from 'react-native';
-import { colors, radii, shadows, spacing } from './theme';
+import { colors, radii, shadows, spacing, IOS } from './theme';
 
 export interface CardProps {
   children: React.ReactNode;
@@ -12,8 +12,9 @@ export interface CardProps {
 }
 
 const VARIANT_STYLES: Record<NonNullable<CardProps['variant']>, ViewStyle> = {
-  surface: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder, ...shadows.card },
-  glass: { backgroundColor: colors.backgroundSecondary, borderWidth: 1, borderColor: colors.surfaceBorder },
+  // On iOS cards are plain white panels on the grouped grey background, with no outline.
+  surface: { backgroundColor: colors.surface, borderWidth: IOS ? 0 : 1, borderColor: colors.surfaceBorder, ...shadows.card },
+  glass: { backgroundColor: colors.backgroundSecondary, borderWidth: IOS ? 0 : 1, borderColor: colors.surfaceBorder },
   highlight: { backgroundColor: colors.primaryGlow, borderWidth: 1, borderColor: '#cfe5dc' },
   outlined: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.surfaceBorder },
 };

@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, colors, fonts, Input, Modal, radii, spacing, Switch, typography } from '@repo/shared-ui';
+import { Button, colors, Input, Modal, radii, spacing, Switch, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
 import {
   ApiError, HardwareAccount, HardwarePriceTier, hardwareAccountsApi, toPaise, useAdjustHardwareAccount, useCustomers, useHardwareAccount,
   useHardwareAccounts, useHardwareLedger, useHardwareOpeningBalance, useUpsertHardwareAccount,
 } from '@repo/api-client';
 import { QueryState } from '../../components/QueryState';
-import { openPrintable } from '../apparel/LabelsScreen';
+import { printHtml } from '../../lib/files';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const money = (paise: number) => formatPaiseToRupees(paise);
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
@@ -93,7 +94,7 @@ const AccountDetail: React.FC<{ customerId: string; onClose: () => void }> = ({ 
                     ? adjust.mutateAsync({ customerId, amountPaise: signed(), note })
                     : opening.mutateAsync({ customerId, amountPaise: signed(), note })), 'Posted.')} />
                 <Button title="Print statement (last 30 days)" variant="ghost"
-                  onPress={() => run(async () => { if (!openPrintable(await hardwareAccountsApi.statementHtml(customerId))) throw new Error('Printing works from the web admin.'); }, 'Statement opened.')} />
+                  onPress={() => run(async () => { if (!(await printHtml(await hardwareAccountsApi.statementHtml(customerId)))) throw new Error('The print window was blocked. Allow pop-ups for this site and try again.'); }, 'Statement opened.')} />
                 <Text style={styles.section}>Ledger</Text>
                 {(ledger.data?.items ?? []).map((e) => (
                   <View key={e.id} style={styles.entry}>
@@ -181,7 +182,7 @@ const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: spacing.md, paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
   // The same height as the search box, so everything beside it lines up with the box rather than with its label.
   toolbarItem: { minHeight: 48 },
-  list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xl, gap: spacing.xs, paddingTop: spacing.sm },
+  list: { paddingHorizontal: spacing.xl, gap: spacing.xs, paddingTop: spacing.sm, paddingBottom: BOTTOM_BAR_CLEARANCE },
   row: {
     flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.surface,
     borderWidth: 1, borderColor: colors.surfaceBorder,
@@ -191,12 +192,12 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radii.full, borderWidth: 1, borderColor: colors.surfaceBorder },
   chipOn: { borderColor: colors.primary, backgroundColor: colors.primaryGlow },
   chipText: { ...typography.caption, color: colors.textSecondary },
-  chipTextOn: { color: colors.primary, fontFamily: fonts.semibold },
+  chipTextOn: { color: colors.primary, ...fontFace.semibold },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, justifyContent: 'space-between' },
-  big: { ...typography.h2, fontFamily: fonts.bold, color: colors.text },
+  big: { ...typography.h2, ...fontFace.bold, color: colors.text },
   section: { ...typography.bodyBold, color: colors.text, marginTop: spacing.md },
   entry: { flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder },
   entryTitle: { ...typography.bodyBold, color: colors.text },
   meta: { ...typography.caption, color: colors.textSecondary },
-  error: { color: colors.danger, fontFamily: fonts.semibold },
+  error: { color: colors.danger, ...fontFace.semibold },
 });

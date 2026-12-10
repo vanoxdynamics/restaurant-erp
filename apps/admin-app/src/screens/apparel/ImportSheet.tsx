@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, colors, fonts, Input, Modal, radii, spacing, typography } from '@repo/shared-ui';
+import { Button, colors, Input, Modal, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { ApiError, ApparelImportResult, useApparelImport } from '@repo/api-client';
+import { pickCsvFile, saveCsv } from '../../lib/files';
 
 const TEMPLATE = `style_code,name,category,brand,hsn,size,colour,mrp,price,barcode,sku,gst_rate,opening_stock
 OX-01,Oxford Shirt,Shirts,Arrow,6205,S,Blue,1299,999,,,,
@@ -11,33 +12,6 @@ OX-01,Oxford Shirt,Shirts,Arrow,6205,M,White,1299,999,8901234567890,,,
 `;
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
-
-/** Web only: pick a .csv file and read it as text. */
-function pickCsvFile(): Promise<string | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.csv,text/csv';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) return resolve(null);
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ''));
-      reader.onerror = () => resolve(null);
-      reader.readAsText(file);
-    };
-    input.click();
-  });
-}
-
-function downloadTemplate() {
-  const url = URL.createObjectURL(new Blob([TEMPLATE], { type: 'text/csv' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'dress-shop-template.csv';
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 /**
  * Load a dress shop's catalogue from a spreadsheet saved as CSV: one row per size and colour. Rows with the same style code (or
@@ -49,7 +23,6 @@ export const ImportSheet: React.FC<{ visible: boolean; onClose: () => void; bran
   const [csv, setCsv] = useState('');
   const [result, setResult] = useState<ApparelImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const web = Platform.OS === 'web';
 
   const go = async (dryRun: boolean) => {
     setError(null);
@@ -87,14 +60,12 @@ export const ImportSheet: React.FC<{ visible: boolean; onClose: () => void; bran
         (blank means Default), mrp, barcode (blank: one is made), sku, gst_rate (blank: the price-based rate; a number: a fixed
         rate for belts, bags and the like).
       </Text>
-      {web ? (
-        <View style={styles.row}>
-          <Button title="Choose file" variant="secondary" size="sm" onPress={async () => { const text = await pickCsvFile(); if (text !== null) { setCsv(text); setResult(null); } }} />
-          <Button title="Download template" variant="ghost" size="sm" onPress={downloadTemplate} />
-        </View>
-      ) : null}
+      <View style={styles.row}>
+        <Button title="Choose file" variant="secondary" size="sm" onPress={async () => { const text = await pickCsvFile(); if (text !== null) { setCsv(text); setResult(null); } }} />
+        <Button title="Download template" variant="ghost" size="sm" onPress={() => saveCsv('dress-shop-template.csv', TEMPLATE)} />
+      </View>
       <Input
-        label={web ? 'Or paste the CSV' : 'Paste the CSV'}
+        label="Or paste the CSV"
         value={csv}
         onChangeText={(v) => { setCsv(v); setResult(null); }}
         multiline
@@ -133,6 +104,6 @@ const styles = StyleSheet.create({
   error: { ...typography.caption, color: colors.danger },
   result: { padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceLight, gap: spacing.xs },
   resultHead: { ...typography.bodyBold, color: colors.text },
-  ok: { ...typography.caption, color: colors.success, fontFamily: fonts.semibold },
+  ok: { ...typography.caption, color: colors.success, ...fontFace.semibold },
   rowError: { ...typography.caption, color: colors.danger, marginTop: 2 },
 });

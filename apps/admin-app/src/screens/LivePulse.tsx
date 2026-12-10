@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, ScrollView, StyleSheet, Pressable, RefreshControl } from 'react-native';
-import { colors, radii, spacing, typography, StatCard, Card, SectionHeader, fonts } from '@repo/shared-ui';
+import { colors, radii, spacing, typography, StatCard, Card, SectionHeader, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees, formatDateTime, orderLabel } from '@repo/shared-utils';
 import {
   useLivePulse,
@@ -18,6 +18,7 @@ import {
 import { QueryState } from '../components/QueryState';
 import { useAuthStore } from '../stores/authStore';
 import { Icon } from '../components/Icon';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 export interface LivePulseScreenProps {
   onNavigateToTab?: (tabName: string) => void;
@@ -156,7 +157,7 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.sm,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   hero: {
     paddingVertical: spacing.lg,
@@ -181,7 +182,7 @@ const styles = StyleSheet.create({
   heroMeta: {
     ...typography.caption,
     color: colors.primary,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
   },
   approvalBanner: {
     flexDirection: 'row',

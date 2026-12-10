@@ -6,6 +6,7 @@
   "build": {
     "simulator": {
       "distribution": "internal",
+      "channel": "development",
       "environment": "development",
       "ios": {
         "simulator": true
@@ -16,12 +17,14 @@
     },
     "preview": {
       "distribution": "internal",
+      "channel": "preview",
       "environment": "preview",
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "channel": "production",
       "environment": "production",
       "android": {
         "buildType": "app-bundle"

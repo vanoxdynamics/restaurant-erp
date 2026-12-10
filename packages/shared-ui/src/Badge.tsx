@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, ViewStyle, TextStyle, StyleProp } from 'react-native';
-import { colors, humanizeLabel, radii, spacing, fonts } from './theme';
+import { colors, humanizeLabel, radii, spacing, fontFace } from './theme';
 import { TableStatus, StaffRole, roleLabel } from '@repo/shared-utils';
 
 export interface BadgeProps {
@@ -68,7 +68,7 @@ export const Badge: React.FC<BadgeProps> = ({
           {
             color: palette.text,
             fontSize: isSm ? 11 : 12,
-            fontFamily: fonts.semibold,
+            ...fontFace.semibold,
             lineHeight: isSm ? 15 : 16,
           },
           textStyle,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, FlatList } from 'react-native';
-import { colors, radii, spacing, typography, Badge, CodeText, fonts } from '@repo/shared-ui';
+import { colors, radii, spacing, typography, Badge, CodeText, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees, formatDateTime, wastageReasonLabel } from '@repo/shared-utils';
 import { VoidApprovalItem } from '@repo/api-client';
 
@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
   },
   kotNumber: {
     fontSize: 12,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
   itemRow: {
     flexDirection: 'row',
@@ -123,12 +123,12 @@ const styles = StyleSheet.create({
   },
   itemName: {
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   itemAmount: {
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   reasonBox: {
@@ -144,13 +144,13 @@ const styles = StyleSheet.create({
   },
   reasonLabel: {
     fontSize: 12,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.warning,
     marginRight: 6,
   },
   reasonText: {
     fontSize: 12,
-    fontFamily: fonts.medium,
+    ...fontFace.medium,
     color: colors.text,
     fontStyle: 'italic',
   },
@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   metaText: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textMuted,
   },
@@ -174,6 +174,6 @@ const styles = StyleSheet.create({
   authText: {
     fontSize: 12,
     color: colors.available,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
   },
 });

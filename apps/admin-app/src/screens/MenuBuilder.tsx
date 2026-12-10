@@ -4,7 +4,6 @@ import {
   Badge,
   Button,
   colors,
-  fonts,
   humanizeLabel,
   Input,
   Modal,
@@ -13,6 +12,7 @@ import {
   spacing,
   Switch,
   typography,
+  fontFace,
 } from '@repo/shared-ui';
 import { formatPaiseToRupees, KitchenStation } from '@repo/shared-utils';
 import {
@@ -30,6 +30,7 @@ import {
 } from '@repo/api-client';
 import { QueryState } from '../components/QueryState';
 import { ImportItemsSheet } from '../components/ImportItemsSheet';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 const toPaise = (rupees: string) => Math.round((parseFloat(rupees) || 0) * 100);
@@ -444,7 +445,7 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   header: {
     flexDirection: 'row',
@@ -487,7 +488,7 @@ const styles = StyleSheet.create({
   },
   chipTextActive: {
     color: colors.primary,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
   },
   section: {
     marginTop: spacing.lg,
@@ -538,13 +539,13 @@ const styles = StyleSheet.create({
   itemMeta: {
     ...typography.caption,
     color: colors.text,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
     marginTop: spacing.xs,
   },
   fieldLabel: {
     ...typography.caption,
     color: colors.text,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
     marginBottom: 6,
   },
   error: {

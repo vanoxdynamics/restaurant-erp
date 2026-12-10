@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, colors, fonts, Input, Modal, RoleBadge, spacing, typography } from '@repo/shared-ui';
+import { Button, Card, colors, Input, Modal, RoleBadge, spacing, typography, fontFace } from '@repo/shared-ui';
 import { StaffRole, catalogLabel, roleLabel } from '@repo/shared-utils';
 import { ApiError, useEntitlements } from '@repo/api-client';
 import { BranchPicker } from '../components/BranchPicker';
 import { Icon } from '../components/Icon';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 /** What each role can do in this app, in plain words (the server enforces it). */
 const CAN_DO: Partial<Record<StaffRole, string[]>> = {
@@ -142,15 +143,15 @@ export const ProfileScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.xxxl },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: BOTTOM_BAR_CLEARANCE },
   header: { alignItems: 'center', gap: spacing.xs, marginBottom: spacing.xl },
   avatar: {
     width: 72, height: 72, borderRadius: 36, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
     marginBottom: spacing.sm,
   },
-  avatarText: { ...typography.h2, color: colors.textInverse, fontFamily: fonts.bold },
+  avatarText: { ...typography.h2, color: colors.textInverse, ...fontFace.bold },
   name: { ...typography.h2, color: colors.text },
-  sectionTitle: { ...typography.caption, color: colors.textMuted, fontFamily: fonts.semibold, marginBottom: spacing.sm },
+  sectionTitle: { ...typography.caption, color: colors.textMuted, ...fontFace.semibold, marginBottom: spacing.sm },
   card: { marginBottom: spacing.xl, gap: spacing.sm },
   ability: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   abilityText: { ...typography.body, color: colors.text, flex: 1 },

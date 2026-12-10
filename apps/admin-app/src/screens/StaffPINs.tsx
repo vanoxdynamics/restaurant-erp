@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
-import { colors, radii, spacing, typography, Button, Badge, RoleBadge, Input, Modal, fonts } from '@repo/shared-ui';
+import { colors, radii, spacing, typography, Button, Badge, RoleBadge, Input, Modal, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees, formatVariancePaise, formatDateTime, StaffRole, roleLabel, staffLabel } from '@repo/shared-utils';
 import {
   ApiError,
@@ -16,6 +16,7 @@ import {
 } from '@repo/api-client';
 import { QueryState } from '../components/QueryState';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const RANK: Record<string, number> = {
   [StaffRole.OWNER]: 50,
@@ -503,7 +504,7 @@ const styles = StyleSheet.create({
   fieldLabel: {
     ...typography.caption,
     color: colors.text,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
     marginBottom: 6,
   },
   modalBody: {
@@ -521,7 +522,7 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     padding: spacing.lg,
-    paddingBottom: 100,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   topHeader: {
     flexDirection: 'row',
@@ -546,7 +547,7 @@ const styles = StyleSheet.create({
   },
   tabBtnText: {
     fontSize: 13,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.textSecondary,
   },
   staffGrid: {
@@ -567,11 +568,11 @@ const styles = StyleSheet.create({
   },
   staffName: {
     fontSize: 16,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   staffUsername: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textMuted,
   },
@@ -587,19 +588,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   pinLabel: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textSecondary,
     marginBottom: 2,
   },
   pinValue: {
     fontSize: 16,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
     letterSpacing: 2,
   },
   phoneText: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textMuted,
     marginTop: 2,
@@ -622,11 +623,11 @@ const styles = StyleSheet.create({
   },
   cashierTitle: {
     fontSize: 15,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   shiftDate: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textMuted,
     marginTop: 2,
@@ -645,14 +646,14 @@ const styles = StyleSheet.create({
     minWidth: 120,
   },
   mathLabel: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textMuted,
     marginBottom: 2,
   },
   mathVal: {
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   varianceAlertBox: {
@@ -675,16 +676,16 @@ const styles = StyleSheet.create({
   },
   varianceTitle: {
     fontSize: 12,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
     marginBottom: 2,
   },
   varianceAmount: {
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
   shiftNotes: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textSecondary,
     fontStyle: 'italic',
@@ -710,6 +711,6 @@ const styles = StyleSheet.create({
   roleChipText: {
     fontSize: 12,
     color: colors.textSecondary,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
 });

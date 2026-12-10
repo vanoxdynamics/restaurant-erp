@@ -16,7 +16,7 @@ import {
   Inter_600SemiBold,
   Inter_700Bold,
 } from '@expo-google-fonts/inter';
-import { colors, radii, spacing, typography, fonts } from '@repo/shared-ui';
+import { colors, radii, spacing, typography, fonts, fontFace, IOS } from '@repo/shared-ui';
 import { Icon } from './components/Icon';
 import { LivePulseScreen } from './screens/LivePulse';
 import { TodayScreen as ApparelTodayScreen } from './screens/apparel/TodayScreen';
@@ -116,7 +116,8 @@ export function AdminAppMain(): React.JSX.Element {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    // No bottom edge: screens run to the very bottom behind the floating tab bar, which places itself above the home indicator.
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <StatusBar style="dark" />
 
       {/* Top bar: where you are and who you are */}
@@ -230,8 +231,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    // iOS: a large-title header on the grouped grey, with no dividing line.
+    backgroundColor: IOS ? colors.background : colors.surface,
+    borderBottomWidth: IOS ? 0 : StyleSheet.hairlineWidth,
     borderBottomColor: colors.surfaceBorder,
   },
   greeting: {
@@ -255,7 +257,7 @@ const styles = StyleSheet.create({
     marginRight: spacing.sm,
   },
   branchName: {
-    ...typography.h2,
+    ...(IOS ? typography.display : typography.h2),
     color: colors.text,
     flexShrink: 1,
   },
@@ -288,10 +290,10 @@ const styles = StyleSheet.create({
   avatarText: {
     color: colors.textInverse,
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
   },
+  // Screens run the full height and scroll behind the floating glass tab bar; each list leaves BOTTOM_BAR_CLEARANCE at its end.
   screenContainer: {
     flex: 1,
-    marginBottom: Platform.OS === 'ios' ? 84 : 68, // Leave space for the bottom tab bar
   },
 });

@@ -12,6 +12,7 @@ import {
   useUpdateCustomer,
 } from '@repo/api-client';
 import { QueryState } from '../components/QueryState';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const EMPTY: Required<CustomerInput> = { name: '', phone: '', email: '', gstin: '', address: '', notes: '' };
 
@@ -98,9 +99,9 @@ export const CustomersScreen: React.FC = () => {
           placeholder="Search by name or phone"
           autoCorrect={false}
           accessibilityLabel="Search customers by name or phone"
-          containerStyle={{ flex: 1 }}
+          containerStyle={{ flex: 1, marginBottom: 0 }}
         />
-        <Button title="Add" onPress={() => show('new')} />
+        <Button title="Add" onPress={() => show('new')} style={{ minHeight: 48 }} />
       </View>
       <Pressable onPress={() => setShowHidden((v) => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: showHidden }} style={styles.toggle}>
         <Text style={styles.toggleText}>{showHidden ? '☑' : '☐'} Show hidden customers</Text>
@@ -181,7 +182,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   toggle: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, minHeight: 36, justifyContent: 'center' },
   toggleText: { ...typography.caption, color: colors.textSecondary },
-  list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxxl, gap: spacing.sm },
+  list: { paddingHorizontal: spacing.xl, gap: spacing.sm, paddingBottom: BOTTOM_BAR_CLEARANCE },
   card: {
     padding: spacing.lg, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder, gap: 2,
   },

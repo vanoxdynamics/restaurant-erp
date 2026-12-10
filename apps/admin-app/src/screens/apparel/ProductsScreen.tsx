@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Badge, Button, colors, fonts, Input, Modal, radii, spacing, Switch, typography } from '@repo/shared-ui';
+import { Badge, Button, colors, Input, Modal, radii, spacing, Switch, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
 import {
   ApiError,
@@ -17,6 +17,7 @@ import {
 } from '@repo/api-client';
 import { QueryState } from '../../components/QueryState';
 import { ImportSheet } from './ImportSheet';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 const toPaise = (rupees: string) => Math.round((parseFloat(rupees) || 0) * 100);
@@ -292,16 +293,16 @@ const styles = StyleSheet.create({
   chips: { gap: spacing.sm, paddingHorizontal: spacing.xl, paddingVertical: spacing.md, alignItems: 'center' },
   chip: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radii.full, backgroundColor: colors.surfaceLight, borderWidth: 1, borderColor: colors.surfaceBorder },
   chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  chipText: { fontSize: 13, fontFamily: fonts.medium, color: colors.textSecondary },
+  chipText: { fontSize: 13, ...fontFace.medium, color: colors.textSecondary },
   chipTextActive: { color: colors.textInverse },
   inactiveToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginLeft: spacing.md },
-  list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.sm },
+  list: { paddingHorizontal: spacing.xl, gap: spacing.sm, paddingBottom: BOTTOM_BAR_CLEARANCE },
   card: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.surfaceBorder, padding: spacing.lg, gap: 4 },
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cardTitle: { ...typography.bodyBold, color: colors.text },
   variants: { ...typography.caption, color: colors.textSecondary },
   hint: { ...typography.caption, color: colors.textMuted },
-  label: { ...typography.caption, color: colors.textSecondary, fontFamily: fonts.semibold },
+  label: { ...typography.caption, color: colors.textSecondary, ...fontFace.semibold },
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'flex-end' },
   field: { flexGrow: 1, flexBasis: 140, minWidth: 0 },
   fill: { width: '100%' as const, minWidth: 0 },
@@ -311,6 +312,6 @@ const styles = StyleSheet.create({
   variantRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, minHeight: 40 },
   variantName: { ...typography.body, color: colors.text, width: 120 },
   variantPrice: { ...typography.body, color: colors.text, flex: 1 },
-  code: { ...typography.caption, color: colors.textMuted, fontFamily: fonts.medium },
+  code: { ...typography.caption, color: colors.textMuted, ...fontFace.medium },
   off: { color: colors.textMuted, textDecorationLine: 'line-through' },
 });

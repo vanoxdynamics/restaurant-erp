@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, colors, fonts, Input, spacing, typography } from '@repo/shared-ui';
+import { Button, Card, colors, Input, spacing, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
 import { useHardwareDayReport, useHardwareOutstanding, useHardwareSalesByProduct } from '@repo/api-client';
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const money = (paise: number) => formatPaiseToRupees(paise);
 const mode = (m: string) => m.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -120,12 +121,12 @@ export const Outstanding: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  content: { padding: spacing.xl, gap: spacing.md, maxWidth: 820, width: '100%', alignSelf: 'center' },
+  content: { padding: spacing.xl, gap: spacing.md, maxWidth: 820, width: '100%', alignSelf: 'center', paddingBottom: BOTTOM_BAR_CLEARANCE },
   dateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   card: { gap: spacing.xs },
   title: { ...typography.bodyBold, color: colors.text, marginBottom: spacing.xs },
   line: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md, paddingVertical: 2 },
   label: { ...typography.caption, color: colors.textSecondary, flexShrink: 1 },
   value: { ...typography.caption, color: colors.text },
-  strong: { ...typography.bodyBold, color: colors.text, fontFamily: fonts.semibold },
+  strong: { ...typography.bodyBold, color: colors.text, ...fontFace.semibold },
 });

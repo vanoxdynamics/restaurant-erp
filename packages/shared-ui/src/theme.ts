@@ -6,6 +6,20 @@
  * stays readable during a rush. Type is Inter, chosen for legibility at small sizes.
  */
 
+import { Platform } from 'react-native';
+
+/** A font face: Inter by name, or the iOS system font at a weight. */
+export type FontFace = { fontFamily: string; fontWeight?: '400' | '500' | '600' | '700' };
+
+/** One text style of the type scale. */
+export type TypeStyle = FontFace & { fontSize: number; lineHeight?: number; letterSpacing?: number };
+
+/**
+ * On iPhone and iPad the app takes Apple's look: San Francisco type, the grey grouped background, borderless rounded cards and
+ * Apple's type scale. Android and the web keep the Inter design below.
+ */
+export const IOS = Platform.OS === 'ios';
+
 /** Inter faces loaded by the app (see `fontAssets`). Use these instead of fontWeight. */
 export const fonts = {
   regular: 'Inter_400Regular',
@@ -13,6 +27,24 @@ export const fonts = {
   semibold: 'Inter_600SemiBold',
   bold: 'Inter_700Bold',
 };
+
+/**
+ * A whole font face for a style: San Francisco (the system font, at a weight) on iOS, the matching Inter face elsewhere.
+ * Spread it into a style: `{ ...fontFace.semibold, fontSize: 15 }`.
+ */
+export const fontFace: Record<keyof typeof fonts, FontFace> = IOS
+  ? {
+      regular: { fontFamily: 'System', fontWeight: '400' },
+      medium: { fontFamily: 'System', fontWeight: '500' },
+      semibold: { fontFamily: 'System', fontWeight: '600' },
+      bold: { fontFamily: 'System', fontWeight: '700' },
+    }
+  : {
+      regular: { fontFamily: fonts.regular },
+      medium: { fontFamily: fonts.medium },
+      semibold: { fontFamily: fonts.semibold },
+      bold: { fontFamily: fonts.bold },
+    };
 
 export const colors = {
   // Brand: deep green for primary actions and selection
@@ -71,6 +103,24 @@ export const colors = {
   overlay: 'rgba(17, 24, 39, 0.45)',
 };
 
+// Apple's system greys and red, for iOS only; the brand green and the table states stay the same everywhere.
+if (IOS) {
+  Object.assign(colors, {
+    background: '#f2f2f7',
+    backgroundSecondary: '#ffffff',
+    surface: '#ffffff',
+    surfaceLight: '#eeeef0',
+    surfaceBorder: '#d1d1d6',
+    surfaceBorderLight: '#e5e5ea',
+    text: '#000000',
+    textSecondary: '#3c3c43',
+    textMuted: '#8a8a8e',
+    danger: '#ff3b30',
+    outOfStock: '#ff3b30',
+    overlay: 'rgba(0, 0, 0, 0.4)',
+  });
+}
+
 export const spacing = {
   xs: 4,
   sm: 8,
@@ -81,16 +131,18 @@ export const spacing = {
   xxxl: 32,
 };
 
-export const radii = {
-  xs: 4,
-  sm: 6,
-  md: 10,
-  lg: 12,
-  xl: 16,
-  full: 9999,
-};
+export const radii = IOS
+  ? { xs: 6, sm: 8, md: 12, lg: 16, xl: 24, full: 9999 }
+  : {
+      xs: 4,
+      sm: 6,
+      md: 10,
+      lg: 12,
+      xl: 16,
+      full: 9999,
+    };
 
-export const typography = {
+const interTypography: Record<'display' | 'h1' | 'h2' | 'h3' | 'body' | 'bodyBold' | 'caption' | 'label' | 'code', TypeStyle> = {
   display: {
     fontFamily: fonts.bold,
     fontSize: 34,
@@ -142,12 +194,28 @@ export const typography = {
   },
 };
 
+// Apple's text styles: large title, title 1, title 2, headline, body, subheadline and footnote.
+const iosTypography: typeof interTypography = {
+  display: { ...fontFace.bold, fontSize: 34, lineHeight: 41, letterSpacing: 0.37 },
+  h1: { ...fontFace.bold, fontSize: 28, lineHeight: 34, letterSpacing: 0.36 },
+  h2: { ...fontFace.bold, fontSize: 22, lineHeight: 28, letterSpacing: -0.26 },
+  h3: { ...fontFace.semibold, fontSize: 17, lineHeight: 22, letterSpacing: -0.43 },
+  body: { ...fontFace.regular, fontSize: 17, lineHeight: 22, letterSpacing: -0.43 },
+  bodyBold: { ...fontFace.semibold, fontSize: 17, lineHeight: 22, letterSpacing: -0.43 },
+  caption: { ...fontFace.regular, fontSize: 15, lineHeight: 20, letterSpacing: -0.23 },
+  label: { ...fontFace.semibold, fontSize: 13, lineHeight: 18, letterSpacing: -0.08 },
+  code: { fontFamily: 'Menlo', fontSize: 14, letterSpacing: 0 },
+};
+
+export const typography = IOS ? iosTypography : interTypography;
+
 /** Subtle elevation; cards also carry a hairline border so edges stay crisp. */
 export const shadows = {
+  // iOS cards sit flat on the grey background, with no shadow.
   card: {
     shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
+    shadowOpacity: IOS ? 0 : 0.05,
     shadowRadius: 3,
     elevation: 1,
   },

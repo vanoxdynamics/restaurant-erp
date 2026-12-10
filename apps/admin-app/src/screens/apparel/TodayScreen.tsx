@@ -1,11 +1,12 @@
 import React from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card, colors, fonts, SectionHeader, spacing, StatCard, typography } from '@repo/shared-ui';
+import { Card, colors, SectionHeader, spacing, StatCard, typography, fontFace } from '@repo/shared-ui';
 import { formatDateTime, formatPaiseToRupees } from '@repo/shared-utils';
 import { useApparelDayReport, useFraudAlerts } from '@repo/api-client';
 import { PaymentBreakdownChart, TopSellingRankingChart } from '../../components/SkiaCharts';
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const money = (paise: number) => formatPaiseToRupees(paise, { decimals: 0 });
 
@@ -95,11 +96,11 @@ export const TodayScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: spacing.xxxl },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: BOTTOM_BAR_CLEARANCE },
   hero: { paddingVertical: spacing.lg },
   heroLabel: { ...typography.caption, color: colors.textSecondary },
   heroValue: { ...typography.display, fontSize: 40, lineHeight: 48, color: colors.text, marginTop: 2 },
-  heroMeta: { ...typography.caption, color: colors.primary, fontFamily: fonts.semibold, marginTop: 4 },
+  heroMeta: { ...typography.caption, color: colors.primary, ...fontFace.semibold, marginTop: 4 },
   grid: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md },
   block: { marginBottom: spacing.md },
   sizes: { ...typography.body, color: colors.textSecondary },

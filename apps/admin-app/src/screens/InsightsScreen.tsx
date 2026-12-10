@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card, colors, fonts, radii, SectionHeader, spacing, StatCard, typography } from '@repo/shared-ui';
+import { Card, colors, radii, SectionHeader, spacing, StatCard, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees, isFoodBusiness, StaffRole } from '@repo/shared-utils';
 import { ApiError, OverviewPeriod, OverviewPoint, OverviewSlice, useEntitlements, useOverview } from '@repo/api-client';
 import { PaymentBreakdownChart } from '../components/SkiaCharts';
 import { QueryState } from '../components/QueryState';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const PERIODS: { key: OverviewPeriod; label: string; versus: string }[] = [
   { key: 'today', label: 'Today', versus: 'yesterday' },
@@ -244,7 +245,7 @@ export const InsightsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xxxl, gap: spacing.md },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, gap: spacing.md, paddingBottom: BOTTOM_BAR_CLEARANCE },
   scope: { ...typography.caption, color: colors.textSecondary, marginTop: -spacing.sm },
   filters: { marginBottom: spacing.xs },
   chip: {
@@ -253,10 +254,10 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: colors.primaryGlow, borderColor: colors.primary },
   chipText: { ...typography.caption, color: colors.textSecondary },
-  chipTextActive: { color: colors.primary, fontFamily: fonts.semibold },
+  chipTextActive: { color: colors.primary, ...fontFace.semibold },
   hero: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.surfaceBorder, padding: spacing.lg },
   heroLabel: { ...typography.caption, color: colors.textSecondary },
-  heroValue: { ...typography.display, color: colors.text, fontFamily: fonts.bold },
+  heroValue: { ...typography.display, color: colors.text, ...fontFace.bold },
   heroChange: { ...typography.bodyBold, marginTop: spacing.xs },
   heroChangeMuted: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
   grid: { flexDirection: 'row', gap: spacing.md },
@@ -266,7 +267,7 @@ const styles = StyleSheet.create({
   barColumn: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
   bar: { width: '80%', maxWidth: 28, borderTopLeftRadius: 4, borderTopRightRadius: 4 },
   barLabel: { ...typography.caption, fontSize: 10, color: colors.textMuted, marginTop: 4, height: 14 },
-  barLabelActive: { color: colors.text, fontFamily: fonts.semibold },
+  barLabelActive: { color: colors.text, ...fontFace.semibold },
   rankHead: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
   rankName: { ...typography.body, color: colors.text, flex: 1 },
   rankValue: { ...typography.bodyBold, color: colors.text },

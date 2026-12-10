@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
-import { colors, radii, spacing, typography, shadows, Button, fonts } from '@repo/shared-ui';
+import { colors, radii, spacing, typography, shadows, Button, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees, formatDateTime, VoidApprovalStatus, wastageReasonLabel } from '@repo/shared-utils';
 import { ApiError, useVoidApprovals, useApproveVoidKOT, useRejectVoidKOT } from '@repo/api-client';
 import { AuditLogFeed } from '../components/AuditLogFeed';
 import { Icon } from '../components/Icon';
 import { QueryState } from '../components/QueryState';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 export const VoidApprovalsScreen: React.FC = () => {
   const { activeBranchId } = useAuthStore();
@@ -146,7 +147,7 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   topHeader: {
     marginBottom: spacing.lg,
@@ -176,7 +177,7 @@ const styles = StyleSheet.create({
   },
   tabButtonText: {
     ...typography.caption,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
     color: colors.textSecondary,
   },
   tabButtonTextActive: {
@@ -226,7 +227,7 @@ const styles = StyleSheet.create({
   },
   approvalTable: {
     ...typography.caption,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.occupied,
   },
   requestedAt: {

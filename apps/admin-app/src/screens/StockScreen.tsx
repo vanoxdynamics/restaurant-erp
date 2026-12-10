@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Badge, Button, colors, fonts, Input, Modal, radii, spacing, typography } from '@repo/shared-ui';
+import { Badge, Button, colors, Input, Modal, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { formatDateTime, formatPaiseToRupees } from '@repo/shared-utils';
 import {
   ApiError,
@@ -20,6 +20,7 @@ import {
 import { Icon } from '../components/Icon';
 import { QueryState } from '../components/QueryState';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 
@@ -470,7 +471,7 @@ const ItemPicker: React.FC<{
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.xl, gap: spacing.md, paddingBottom: spacing.xxxl },
+  content: { padding: spacing.xl, gap: spacing.md, paddingBottom: BOTTOM_BAR_CLEARANCE },
   summary: { flexDirection: 'row', gap: spacing.sm },
   summaryCard: {
     flex: 1, padding: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surfaceBorder,
@@ -499,8 +500,8 @@ const styles = StyleSheet.create({
   segmented: { flexDirection: 'row', backgroundColor: colors.surfaceLight, borderRadius: radii.md, padding: 3, marginBottom: spacing.md },
   segment: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm },
   segmentActive: { backgroundColor: colors.surface },
-  segmentText: { fontSize: 13, fontFamily: fonts.medium, color: colors.textSecondary },
-  segmentTextActive: { color: colors.text, fontFamily: fonts.semibold },
+  segmentText: { fontSize: 13, ...fontFace.medium, color: colors.textSecondary },
+  segmentTextActive: { color: colors.text, ...fontFace.semibold },
   error: { ...typography.caption, color: colors.danger, marginVertical: spacing.sm },
   section: { ...typography.label, color: colors.textMuted, marginTop: spacing.xl, marginBottom: spacing.sm },
   levelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xs },
@@ -508,8 +509,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.surfaceBorder,
   },
-  moveKind: { ...typography.caption, color: colors.text, fontFamily: fonts.semibold },
-  moveQty: { ...typography.caption, fontFamily: fonts.bold, minWidth: 60, textAlign: 'right' },
+  moveKind: { ...typography.caption, color: colors.text, ...fontFace.semibold },
+  moveQty: { ...typography.caption, ...fontFace.bold, minWidth: 60, textAlign: 'right' },
   moveBalance: { ...typography.caption, color: colors.textSecondary, minWidth: 56, textAlign: 'right' },
   pair: { flexDirection: 'row', gap: spacing.sm },
   line: { padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceLight, marginBottom: spacing.md, gap: spacing.sm },

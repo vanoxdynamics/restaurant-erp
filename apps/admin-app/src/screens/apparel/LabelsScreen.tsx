@@ -1,25 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
+import { Button, Card, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
 import { ApiError, ApparelLabelOptions, apparelReportsApi, useApparelPurchases, useApparelStock } from '@repo/api-client';
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
+import { printHtml } from '../../lib/files';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
-
-/** Open a printable page in a new window and bring up the print dialog. Only the web admin can print; elsewhere say so. */
-export function openPrintable(html: string): boolean {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
-  const win = window.open('', '_blank');
-  if (!win) return false;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  setTimeout(() => win.print(), 400);
-  return true;
-}
 
 /** Sticker sizes most label printer rolls come in (width x height, mm). */
 const ROLL_SIZES: [number, number][] = [[50, 25], [38, 25], [50, 30], [50, 38], [75, 50]];
@@ -59,7 +48,7 @@ function saveSetup(setup: PrinterSetup) {
 const Choice: React.FC<{ label: string; on: boolean; onPress: () => void }> = ({ label, on, onPress }) => (
   <Pressable onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={label}
     style={[styles.colChoice, on ? styles.colChoiceOn : null]}>
-    <Text style={[styles.meta, on ? { color: colors.primary, fontFamily: fonts.semibold } : null]}>{label}</Text>
+    <Text style={[styles.meta, on ? { color: colors.primary, ...fontFace.semibold } : null]}>{label}</Text>
   </Pressable>
 );
 
@@ -109,7 +98,7 @@ export const LabelsScreen: React.FC = () => {
         ? { paper: 'roll', label_width_mm: setup.width, label_height_mm: setup.height, across: setup.across }
         : { paper: 'a4', columns: setup.columns };
       const html = await apparelReportsApi.labelsHtml(chosen.map(([variant_id, c]) => ({ variant_id, copies: c })), options);
-      if (!openPrintable(html)) setMessage({ text: 'Printing works from the web admin. Open this page in a browser.', error: true });
+      if (!(await printHtml(html))) setMessage({ text: 'The print window was blocked. Allow pop-ups for this site and try again.', error: true });
     } catch (e) {
       setMessage({ text: errorText(e), error: true });
     } finally {
@@ -197,7 +186,7 @@ export const LabelsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.xl, gap: spacing.md },
+  content: { padding: spacing.xl, gap: spacing.md, paddingBottom: BOTTOM_BAR_CLEARANCE },
   sub: { ...typography.body, color: colors.textSecondary },
   actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder },

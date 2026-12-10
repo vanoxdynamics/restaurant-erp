@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fonts, Modal, radii, spacing, typography } from '@repo/shared-ui';
+import { colors, Modal, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { useAuthStore } from '../stores/authStore';
 import { Icon } from './Icon';
 
@@ -59,6 +59,6 @@ const styles = StyleSheet.create({
   code: {
     ...typography.caption,
     color: colors.textMuted,
-    fontFamily: fonts.medium,
+    ...fontFace.medium,
   },
 });

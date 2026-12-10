@@ -7,7 +7,7 @@ import {
   StyleSheet,
   ViewStyle,
 } from 'react-native';
-import { colors, radii, spacing, typography, fonts } from './theme';
+import { colors, radii, spacing, typography, fontFace, IOS } from './theme';
 
 export interface InputProps extends TextInputProps {
   label?: string;
@@ -75,17 +75,19 @@ const styles = StyleSheet.create({
   },
   label: {
     ...typography.caption,
-    color: colors.text,
-    fontFamily: fonts.semibold,
+    ...(IOS ? { fontSize: 13, textTransform: 'uppercase' as const, letterSpacing: 0 } : null),
+    color: IOS ? colors.textMuted : colors.text,
+    ...fontFace.semibold,
     marginBottom: 6,
   },
+  // iOS fields are filled grey with no outline (a thin green ring shows focus); elsewhere white with a border.
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 48,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.surfaceBorder,
+    backgroundColor: IOS ? 'rgba(118, 118, 128, 0.12)' : colors.surface,
+    borderWidth: IOS ? 1 : 1.5,
+    borderColor: IOS ? 'transparent' : colors.surfaceBorder,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
   },
@@ -93,10 +95,10 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
   },
   input: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     flex: 1,
     color: colors.text,
-    fontSize: 15,
+    fontSize: IOS ? 17 : 15,
     paddingVertical: spacing.md,
   },
   inputError: {
@@ -109,7 +111,7 @@ const styles = StyleSheet.create({
   affix: {
     color: colors.textMuted,
     fontSize: 15,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
     marginHorizontal: spacing.xs,
   },
   errorText: {

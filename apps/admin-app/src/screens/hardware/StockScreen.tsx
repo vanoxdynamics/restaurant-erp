@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Button, colors, fonts, Input, Modal, radii, spacing, Switch, typography } from '@repo/shared-ui';
+import { Button, colors, Input, Modal, radii, spacing, Switch, typography, fontFace } from '@repo/shared-ui';
 import { formatDateTime, formatPaiseToRupees } from '@repo/shared-utils';
 import {
   ApiError,
@@ -17,6 +17,7 @@ import {
 import { Icon } from '../../components/Icon';
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 const money = (paise: number) => formatPaiseToRupees(paise);
@@ -391,7 +392,7 @@ const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   summary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
   toggle: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
-  list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.sm },
+  list: { paddingHorizontal: spacing.xl, gap: spacing.sm, paddingBottom: BOTTOM_BAR_CLEARANCE },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.surfaceBorder, padding: spacing.lg },
   qtyBox: { alignItems: 'flex-end' },
   qty: { ...typography.bodyBold, color: colors.text },
@@ -401,7 +402,7 @@ const styles = StyleSheet.create({
   cardTitle: { ...typography.bodyBold, color: colors.text },
   body: { ...typography.body, color: colors.text },
   hint: { ...typography.caption, color: colors.textMuted },
-  label: { ...typography.caption, color: colors.textSecondary, fontFamily: fonts.semibold },
+  label: { ...typography.caption, color: colors.textSecondary, ...fontFace.semibold },
   deliveryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', paddingVertical: 4 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
@@ -424,5 +425,5 @@ const styles = StyleSheet.create({
   fill: { width: '100%' as const, minWidth: 0 },
   match: { padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceLight, gap: 2 },
   error: { ...typography.caption, color: colors.danger },
-  done: { ...typography.caption, color: colors.success, fontFamily: fonts.semibold },
+  done: { ...typography.caption, color: colors.success, ...fontFace.semibold },
 });

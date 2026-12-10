@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Card, colors, fonts, spacing, typography } from '@repo/shared-ui';
+import { Card, colors, spacing, typography, fontFace } from '@repo/shared-ui';
 import { useEntitlements, type BusinessSettings } from '@repo/api-client';
 import { StaffRole } from '@repo/shared-utils';
 import { BusinessProfileCard } from '../components/BusinessProfileCard';
@@ -8,6 +8,7 @@ import { SettingsCard as ApparelSettingsCard } from './apparel/SettingsCard';
 import { SettingsCard as HardwareSettingsCard } from './hardware/SettingsCard';
 import { Icon } from '../components/Icon';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 const CATEGORY_NAMES: Record<string, string> = {
   restaurant: 'Restaurant',
@@ -93,12 +94,12 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   sectionTitle: {
     ...typography.bodyBold,
     color: colors.text,
-    fontFamily: fonts.semibold,
+    ...fontFace.semibold,
   },
   sectionHelp: {
     ...typography.caption,

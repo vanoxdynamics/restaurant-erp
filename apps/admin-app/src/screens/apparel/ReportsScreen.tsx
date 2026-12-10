@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
+import { Button, Card, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
 import { ApparelDayReport, useApparelDayReport, useApparelSalesByProduct } from '@repo/api-client';
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const money = (paise: number) => formatPaiseToRupees(paise);
 const MODE: Record<string, string> = { cash: 'Cash', card: 'Card', upi: 'UPI', credit_note: 'Store credit' };
@@ -167,9 +168,9 @@ const styles = StyleSheet.create({
   segmented: { flexDirection: 'row', backgroundColor: colors.surfaceLight, borderRadius: radii.md, padding: 3, marginHorizontal: spacing.xl, marginTop: spacing.md },
   segment: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm },
   segmentOn: { backgroundColor: colors.surface },
-  segmentText: { fontSize: 13, fontFamily: fonts.medium, color: colors.textSecondary },
-  segmentTextOn: { color: colors.text, fontFamily: fonts.semibold },
-  content: { padding: spacing.xl, gap: spacing.md },
+  segmentText: { fontSize: 13, ...fontFace.medium, color: colors.textSecondary },
+  segmentTextOn: { color: colors.text, ...fontFace.semibold },
+  content: { padding: spacing.xl, gap: spacing.md, paddingBottom: BOTTOM_BAR_CLEARANCE },
   dateRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm, flexWrap: 'wrap' },
   card: { gap: spacing.xs },
   title: { ...typography.bodyBold, color: colors.text, marginBottom: spacing.xs },

@@ -15,7 +15,7 @@ import {
   typography,
   Button,
   StatCard,
-  fonts,
+  fontFace,
 } from '@repo/shared-ui';
 import {
   formatPaiseToRupees,
@@ -24,6 +24,7 @@ import {
 import { useZReport } from '@repo/api-client';
 import { PaymentBreakdownChart, TopSellingRankingChart } from '../components/SkiaCharts';
 import { useAuthStore } from '../stores/authStore';
+import { BOTTOM_BAR_CLEARANCE } from '../layout';
 
 export const ZReportsScreen: React.FC = () => {
   const { activeBranchId, activeBranchName } = useAuthStore();
@@ -96,10 +97,10 @@ export const ZReportsScreen: React.FC = () => {
         </View>
 
         <View style={[styles.summaryRow, styles.dividerRow]}>
-          <Text style={[styles.summaryLabel, { fontFamily: fonts.bold, color: colors.text }]}>
+          <Text style={[styles.summaryLabel, { ...fontFace.bold, color: colors.text }]}>
             Net sales
           </Text>
-          <Text style={[styles.summaryValue, { fontFamily: fonts.bold, color: colors.cyan }]}>
+          <Text style={[styles.summaryValue, { ...fontFace.bold, color: colors.cyan }]}>
             {formatPaiseToRupees(zReport?.net_sales_paise ?? 0)}
           </Text>
         </View>
@@ -169,7 +170,7 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     padding: spacing.lg,
-    paddingBottom: 100,
+    paddingBottom: BOTTOM_BAR_CLEARANCE,
   },
   topHeader: {
     flexDirection: 'row',
@@ -192,12 +193,12 @@ const styles = StyleSheet.create({
   dateLabel: {
     fontSize: 12,
     color: colors.textMuted,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     marginBottom: 2,
   },
   dateValue: {
     fontSize: 15,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   card: {
@@ -210,7 +211,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontSize: 12,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.textSecondary,
     marginBottom: spacing.md,
     letterSpacing: 0.5,
@@ -232,13 +233,13 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   summaryLabel: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 13,
     color: colors.textSecondary,
   },
   summaryValue: {
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
   taxSplitBox: {
@@ -249,7 +250,7 @@ const styles = StyleSheet.create({
   },
   taxSplitTitle: {
     fontSize: 12,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.textMuted,
     marginBottom: spacing.sm,
   },
@@ -262,14 +263,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   taxSplitLabel: {
-    fontFamily: fonts.regular,
+    ...fontFace.regular,
     fontSize: 12,
     color: colors.textSecondary,
     marginBottom: 2,
   },
   taxSplitVal: {
     fontSize: 14,
-    fontFamily: fonts.bold,
+    ...fontFace.bold,
     color: colors.text,
   },
 });

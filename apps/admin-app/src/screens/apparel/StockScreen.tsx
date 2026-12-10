@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, colors, fonts, Input, Modal, radii, spacing, Switch, typography } from '@repo/shared-ui';
+import { Button, colors, Input, Modal, radii, spacing, Switch, typography, fontFace } from '@repo/shared-ui';
 import { formatPaiseToRupees, NEGATIVE_STOCK_LIMIT, stockState, StockState } from '@repo/shared-utils';
 import {
   ApiError,
@@ -18,6 +18,7 @@ import {
 import { QueryState } from '../../components/QueryState';
 import { useAuthStore } from '../../stores/authStore';
 import { ProductEditor } from './ProductsScreen';
+import { BOTTOM_BAR_CLEARANCE } from '../../layout';
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 const toPaise = (rupees: string) => Math.round((parseFloat(rupees) || 0) * 100);
@@ -503,14 +504,14 @@ const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   summary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
   toggle: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
-  list: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.sm },
+  list: { paddingHorizontal: spacing.xl, gap: spacing.sm, paddingBottom: BOTTOM_BAR_CLEARANCE },
   card: { backgroundColor: colors.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.surfaceBorder, padding: spacing.lg, gap: spacing.xs },
   cardTitle: { ...typography.bodyBold, color: colors.text },
   body: { ...typography.body, color: colors.text },
   hint: { ...typography.caption, color: colors.textMuted },
-  label: { ...typography.caption, color: colors.textSecondary, fontFamily: fonts.semibold },
+  label: { ...typography.caption, color: colors.textSecondary, ...fontFace.semibold },
   gridRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
-  gridHead: { ...typography.caption, color: colors.textSecondary, fontFamily: fonts.semibold, textAlign: 'center' },
+  gridHead: { ...typography.caption, color: colors.textSecondary, ...fontFace.semibold, textAlign: 'center' },
   colourCell: { width: 90 },
   colourName: { ...typography.caption, color: colors.text },
   cell: { width: 52, height: 34, textAlign: 'center' },
@@ -527,7 +528,7 @@ const styles = StyleSheet.create({
   reasonChip: { paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.surfaceBorder },
   reasonChipOn: { borderColor: colors.primary, backgroundColor: colors.primaryGlow },
   reasonText: { ...typography.caption, color: colors.textSecondary },
-  reasonTextOn: { color: colors.primary, fontFamily: fonts.semibold },
+  reasonTextOn: { color: colors.primary, ...fontFace.semibold },
   cardActions: { alignItems: 'flex-end', gap: spacing.xs },
   cellNote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: 2 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, paddingHorizontal: spacing.xl, paddingBottom: spacing.sm },
@@ -537,11 +538,11 @@ const styles = StyleSheet.create({
   rowTotal: { ...typography.bodyBold, color: colors.text, textAlign: 'center', lineHeight: 34 },
   qtyLocked: { color: colors.textInverse },
   stockBox: { alignItems: 'center', paddingVertical: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surfaceLight, gap: 2 },
-  stockNumber: { fontSize: 36, fontFamily: fonts.bold, color: colors.text },
+  stockNumber: { fontSize: 36, ...fontFace.bold, color: colors.text },
   dropdown: { marginTop: spacing.xs, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: radii.md, backgroundColor: colors.surface, overflow: 'hidden' },
   option: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, gap: 2, borderBottomWidth: 1, borderBottomColor: colors.surfaceBorder },
   newOption: { borderBottomWidth: 0, backgroundColor: colors.surfaceLight },
   newOptionText: { ...typography.bodyBold, color: colors.primary },
   error: { ...typography.caption, color: colors.danger },
-  done: { ...typography.caption, color: colors.success, fontFamily: fonts.semibold },
+  done: { ...typography.caption, color: colors.success, ...fontFace.semibold },
 });

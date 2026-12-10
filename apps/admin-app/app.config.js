@@ -1,6 +1,7 @@
 /**
  * The owner and manager app, for Android and iOS. The native projects (android/, ios/) are generated from this file and
  * app.json by `expo prebuild`; they are not committed (see docs/pos-devices/03-android-builds.md for the same setup in the POS app).
+ * iOS builds, and what TestFlight still needs: docs/ios-builds.md.
  *
  * Build-time settings:
  *   APP_VERSION_CODE   Android versionCode and iOS buildNumber; raise it for every store upload
@@ -14,6 +15,16 @@ module.exports = ({ config }) => {
   return {
     ...config,
     scheme: 'vanoxadmin',
+    // Over-the-air JavaScript updates (EAS Update; see docs/ios-builds.md). The fingerprint is a hash of the native code, so
+    // an update is only delivered to builds whose native side matches it; a native change needs a new store build.
+    runtimeVersion: { policy: 'fingerprint' },
+    updates: {
+      url: `https://u.expo.dev/${config.extra.eas.projectId}`,
+      // Check on launch, but never hold the app on the splash screen waiting for the download: a new update applies on
+      // the launch after it arrives.
+      checkAutomatically: 'ON_LOAD',
+      fallbackToCacheTimeout: 0,
+    },
     android: {
       ...config.android,
       package: APP_ID,

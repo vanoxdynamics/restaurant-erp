@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, ViewStyle, Animated } from 'react-native';
-import { colors, radii, shadows } from './theme';
+import { colors, radii, shadows, IOS } from './theme';
 
 export interface SwitchProps {
   value: boolean;
@@ -17,7 +17,7 @@ export const Switch: React.FC<SwitchProps> = ({
   onValueChange,
   disabled = false,
   activeColor = colors.primary,
-  inactiveColor = colors.surfaceBorder,
+  inactiveColor = IOS ? '#e9e9eb' : colors.surfaceBorder,
   style,
   accessibilityLabel,
 }) => {
@@ -53,17 +53,18 @@ export const Switch: React.FC<SwitchProps> = ({
 
 const styles = StyleSheet.create({
   track: {
-    width: 48,
-    height: 28,
+    width: IOS ? 51 : 48,
+    height: IOS ? 31 : 28,
     borderRadius: radii.full,
     justifyContent: 'center',
     padding: 3,
   },
   thumb: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: IOS ? 25 : 22,
+    height: IOS ? 25 : 22,
+    borderRadius: IOS ? 12.5 : 11,
     backgroundColor: '#ffffff',
     ...shadows.card,
+    ...(IOS ? { shadowOpacity: 0.15, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } } : null),
   },
 });
