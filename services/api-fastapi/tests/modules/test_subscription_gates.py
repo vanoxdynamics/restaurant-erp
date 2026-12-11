@@ -15,7 +15,6 @@ from app.core.entitlements import INACTIVE_MESSAGE, invalidate_entitlements
 from app.models import Organization, Subscription
 from app.modules.platform import billing_service
 from app.modules.platform.billing_service import run_billing_sweep
-from tests import factories
 from tests.factories import auth_headers
 from tests.flows import API
 from tests.modules.test_offline_groundwork import LEASE, ROSTER, link, ready
@@ -193,7 +192,7 @@ async def own_redis():
         await client.aclose()
 
 
-async def test_a_locked_business_cannot_open_a_socket(ws_app, db, branch, waiter, own_redis):
+async def test_a_locked_business_cannot_open_a_socket(ws_app, db, branch, waiter, own_redis):  # noqa: F811
     await lapse(db, branch.organization_id, own_redis)
     with ws_app.websocket_connect(f"/ws/branches/{branch.id}/orders") as ws:
         _auth(ws, waiter)
@@ -202,7 +201,7 @@ async def test_a_locked_business_cannot_open_a_socket(ws_app, db, branch, waiter
     assert exc.value.code == 4403
 
 
-async def test_an_open_socket_closes_at_the_next_ping_after_the_lock(ws_app, db, branch, waiter, own_redis, monkeypatch):
+async def test_an_open_socket_closes_at_the_next_ping_after_the_lock(ws_app, db, branch, waiter, own_redis, monkeypatch):  # noqa: F811
     """A subscription running out on its own has no console event: the ping check is what closes the socket."""
     monkeypatch.setattr(realtime_router, "PING_INTERVAL_SECONDS", 0.3)
     with ws_app.websocket_connect(f"/ws/branches/{branch.id}/orders") as ws:

@@ -292,6 +292,30 @@ Client checks are presentation only. **All enforcement is server-side.**
 
 Reversibility: steps 1–4 are two-way doors. Step 5 is reversible by flag until the flag is removed.
 
+**Before deploying slice 3 (run against production, read-only).** The ₹0 fix applies on deploy whatever the flag says. A free business with an end date and auto-renew on has been renewing itself; after deploy it stops, and once grace runs out it goes read-only (locked after step 5). Each business listed needs a term set, or to be made open-ended:
+
+```sql
+SELECT o.name, o.slug, s.status, s.current_period_end, s.price_amount, s.pending_price_amount
+FROM subscriptions s JOIN organizations o ON o.id = s.organization_id
+WHERE s.auto_renew AND s.current_period_end IS NOT NULL
+  AND s.status IN ('active', 'past_due')
+  AND (CASE WHEN s.pending_billing_term IS NOT NULL THEN COALESCE(s.pending_price_amount, s.price_amount)
+            ELSE s.price_amount END) <= 0
+ORDER BY s.current_period_end;
+```
+
+Open renewal invoices that earlier `/extend` calls left pointing at a period that no longer exists (set-term voids these only for moves made after this release). Void each unpaid one from the console; settle any partly paid one by hand:
+
+```sql
+SELECT i.number, o.name, i.period_start, s.current_period_end, i.amount_due, i.amount_paid
+FROM invoices i
+JOIN subscriptions s ON s.id = i.subscription_id
+JOIN organizations o ON o.id = i.organization_id
+WHERE i.kind = 'renewal' AND i.status = 'open'
+  AND (s.current_period_end IS NULL OR i.period_start <> s.current_period_end)
+ORDER BY o.name;
+```
+
 ## 9. Test plan (minimum, in `tests/modules/`)
 
 - Freeze time at `end + grace − 1s` → FULL; at `+1s` → every principal refused: REST GET, REST POST, password login, PIN login, staff-picked PIN login, WS connect, open WS closed within one ping, `/auth/roster`, `/auth/device`, lease, print station.
@@ -315,7 +339,7 @@ Reversibility: steps 1–4 are two-way doors. Step 5 is reversible by flag until
 
 1. Backend core: migration, `_evaluate_subscription`, `Entitlements.block_reason/access_ends_at`, error codes, flag. Tests for the table in §5.3. **Done** (`tests/modules/test_subscription_lock.py`). The billing sweep and `apply_renewal` also read `grace_days` via `entitlements.grace_end`, so the gate and the sweep agree; expiry emails say "locked" when the flag is on.
 2. Backend gates: login, WS (connect + ping), `load_device`, lease cap, sweep `revoked=True` on lock. Tests in §9. **Done** (`tests/modules/test_subscription_gates.py`). The device gate sits in `require_device` (roster, `/auth/device`, lease), so a locked business's device gets `organization_suspended` / `subscription_ended` before the lease checks. Role-tailored refusals (§5.4) apply at sign-in and mid-session; `PLATFORM_SUPPORT_CONTACT` is the owner's contact line. A failed ping-time check skips that round rather than ending the socket's checks.
-3. Backend console API: `set_subscription_term`, `open-ended`, schemas, audit/alerts, approvals wiring, `/extend` as a wrapper, stale-invoice voiding. Billing sweep and `apply_renewal` fixes for G9.
+3. Backend console API: `set_subscription_term`, `open-ended`, schemas, audit/alerts, approvals wiring, `/extend` as a wrapper, stale-invoice voiding. Billing sweep and `apply_renewal` fixes for G9. **Done** (`tests/modules/test_subscription_term.py`). Notes for slice 4: shortening is judged on the **lock instant** (end + grace), so cutting `grace_days` also needs step-up and approval; a shortening that needs approval returns 202 with the approval, both outcomes are replayed by the idempotency key; the service refuses (409 `stale_version`) a shortening the route did not clear. `/extend` keeps `auto_renew` as it was and still refuses open-ended subscriptions (422 `open_ended`). The sweep's rule is `billing_service.renews_itself`: auto-renew on **and** a renewal price above ₹0. The stale-invoice void is recorded in the term change's own audit row (`after.voided_invoice`) plus an `invoice_voided` event, so each change is still one audit row. The same shortening rule (`org_service.shortens_access`) now also gates `PUT …/subscription`: a plan, term or price change effective now on a paid subscription restarts the period, and when that ends access earlier (yearly to monthly mid-year, or a first end for an open-ended subscription, where even `next_renewal` applies now) it needs step-up and four-eyes (approval action `subscription.shortening_change`). Scheduling for the next renewal, trials, and limit or auto-renew changes are never a shortening. Removing an end always needs a second super admin when one exists, even with `PLATFORM_FOUR_EYES` off (`approvals_service.gate(always=True)`). `OrganizationDetail` now returns `access_ends_at` and `block_reason`, and `SubscriptionRead` returns `grace_days`, for the slice 4 dialog.
 4. Console UI: Access card, Set duration dialog, list filters, would-lock count.
 5. Clients: api-client `AccessBlockedError` + callback; lock screens in pos-app, admin-app, desktop-fashion (role-tailored text comes from the server).
 5b. Owner view: `subscription_notice` on login, `/me/subscription`, trimming `/me/entitlements`, api-client `getSubscription`, and the admin-app profile card plus login banner.

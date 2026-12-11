@@ -57,10 +57,43 @@ async def _cancel_now(db, redis_client, actor, payload, meta):
     return {"organization_id": payload["organization_id"], "status": sub.status}
 
 
+async def _shorten_term(db, redis_client, actor, payload, meta):
+    from app.modules.platform import org_service
+    from app.schemas.platform_orgs import TermBody
+
+    body = {k: v for k, v in payload.items() if k != "organization_id"}
+    sub = await org_service.set_subscription_term(db, redis_client, actor, uuid.UUID(payload["organization_id"]),
+                                                  TermBody(**body), meta, allow_shortening=True)
+    return {"organization_id": payload["organization_id"], "current_period_end": sub.current_period_end.isoformat()}
+
+
+async def _shortening_change(db, redis_client, actor, payload, meta):
+    from app.modules.platform import org_service
+    from app.schemas.platform_orgs import SubscriptionUpdate
+
+    body = {k: v for k, v in payload.items() if k != "organization_id"}
+    sub, _, invoice = await org_service.update_subscription(db, redis_client, actor, uuid.UUID(payload["organization_id"]),
+                                                            SubscriptionUpdate(**body), meta, allow_shortening=True)
+    return {"organization_id": payload["organization_id"], "current_period_end": sub.current_period_end.isoformat(),
+            "invoice": invoice.number if invoice else None}
+
+
+async def _open_ended(db, redis_client, actor, payload, meta):
+    from app.modules.platform import org_service
+    from app.schemas.platform_orgs import OpenEndedBody
+
+    await org_service.make_open_ended(db, redis_client, actor, uuid.UUID(payload["organization_id"]),
+                                      OpenEndedBody(reason=payload["reason"], version=payload["version"]), meta)
+    return {"organization_id": payload["organization_id"], "current_period_end": None}
+
+
 HANDLERS: Dict[str, Handler] = {
     "module.global_switch": _global_switch,
     "module.bulk_apply": _bulk_apply,
     "subscription.cancel_immediately": _cancel_now,
+    "subscription.shorten_term": _shorten_term,
+    "subscription.shortening_change": _shortening_change,
+    "subscription.open_ended": _open_ended,
 }
 
 
@@ -68,9 +101,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-async def four_eyes_available(db: AsyncSession, actor: PlatformPrincipal) -> bool:
-    """True when the feature is on and at least one *other* active super admin could approve."""
-    if not settings.PLATFORM_FOUR_EYES:
+async def four_eyes_available(db: AsyncSession, actor: PlatformPrincipal, *, always: bool = False) -> bool:
+    """
+    True when at least one *other* active super admin could approve, and the feature is on. `always` actions (removing a
+    subscription's end) need a second super admin whenever one exists, whatever PLATFORM_FOUR_EYES says.
+    """
+    if not (settings.PLATFORM_FOUR_EYES or always):
         return False
     others = await db.scalar(select(func.count()).select_from(PlatformAdmin).where(
         PlatformAdmin.role == PlatformRole.SUPER_ADMIN.value, PlatformAdmin.is_active.is_(True), PlatformAdmin.id != actor.admin.id))
@@ -209,10 +245,10 @@ async def get_view(db: AsyncSession, approval_id: uuid.UUID) -> Dict[str, Any]:
 
 async def gate(
     db: AsyncSession, redis_client: aioredis.Redis, actor: PlatformPrincipal, *, action: str, summary: str, payload: Dict[str, Any],
-    reason: str, meta: RequestMeta, execute: Callable[[], Awaitable[Any]],
+    reason: str, meta: RequestMeta, execute: Callable[[], Awaitable[Any]], always: bool = False,
 ) -> Tuple[str, Any]:
     """Run `execute` now when no second approver exists, otherwise file an approval. Returns ("executed", result) or ("pending", view)."""
-    if await four_eyes_available(db, actor):
+    if await four_eyes_available(db, actor, always=always):
         approval = await submit(db, actor, action, summary, payload, reason, meta)
         return "pending", await get_view(db, approval.id)
     await note_direct_execution(db, actor, action, summary)

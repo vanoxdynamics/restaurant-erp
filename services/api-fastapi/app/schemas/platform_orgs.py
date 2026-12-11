@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator, model_validator
 
 from app.core.enums import BillingTerm, BusinessCategory
 from app.core.modules import ModuleKey
@@ -150,6 +150,7 @@ class SubscriptionRead(BaseModel):
     current_period_end: Optional[datetime]
     trial_ends_at: Optional[datetime]
     grace_until: Optional[datetime]
+    grace_days: Optional[int] = None  # None: the platform default applies
     auto_renew: bool
     cancel_at_period_end: bool
     pending_billing_term: Optional[str]
@@ -199,6 +200,10 @@ class OrganizationDetail(BaseModel):
     created_at: datetime
     subscription: Optional[SubscriptionRead]
     access: str
+    # When full access ends (future) or ended (past), grace included; None when it never ends.
+    access_ends_at: Optional[datetime] = None
+    # Why access is not full (suspended, subscription_expired, trial_expired, ...); None while it is.
+    block_reason: Optional[str] = None
     modules: List[ModuleState]
     branches: int
     active_staff: int
@@ -230,6 +235,38 @@ class ActivateBody(BaseModel):
 
 class ExtendBody(BaseModel):
     days: int = Field(ge=1, le=366)
+    reason: Reason
+    version: int
+
+
+class TermAdd(BaseModel):
+    unit: Literal["days", "months"]
+    count: int = Field(ge=1, le=1825)
+
+
+class TermBody(BaseModel):
+    """
+    Set when the subscription ends: an exact `ends_at`, or `add` days or months to the later of its end and now. Exactly one.
+    `grace_days` is set only when sent (null: the platform default). `auto_renew` is off unless ticked, and a free
+    subscription cannot renew itself.
+    """
+    ends_at: Optional[datetime] = None
+    add: Optional[TermAdd] = None
+    grace_days: Optional[int] = Field(default=None, ge=0, le=60)
+    auto_renew: bool = False
+    reason: Reason
+    version: int
+
+    @model_validator(mode="after")
+    def _one_way_to_say_when(self) -> "TermBody":
+        if (self.ends_at is None) == (self.add is None):
+            raise ValueError("Give exactly one of ends_at or add")
+        if self.ends_at is not None and self.ends_at.tzinfo is None:
+            raise ValueError("ends_at needs a time zone")
+        return self
+
+
+class OpenEndedBody(BaseModel):
     reason: Reason
     version: int
 

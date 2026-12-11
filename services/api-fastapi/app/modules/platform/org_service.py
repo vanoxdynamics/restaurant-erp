@@ -6,19 +6,20 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import redis.asyncio as aioredis
+from dateutil.relativedelta import relativedelta
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import token_claims
 from app.core.business import clean_overrides, effective_settings
-from app.core.billing_periods import EFFECTIVE_NEXT_RENEWAL, ChangePreview, add_term, compute_change
+from app.core.billing_periods import EFFECTIVE_NEXT_RENEWAL, EFFECTIVE_NOW, ChangePreview, add_term, compute_change
 from app.core.config import settings
-from app.core.entitlements import compute_entitlements
-from app.core.enums import BillingTerm, InvoiceKind, OrgStatus, Role, SubscriptionStatus
+from app.core.entitlements import compute_entitlements, grace_end
+from app.core.enums import BillingTerm, InvoiceKind, InvoiceStatus, OrgStatus, Role, SubscriptionStatus
 from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.modules import MODULES, ModuleKey, core_modules_for, modules_for
-from app.core.money import q
+from app.core.money import ZERO, q
 from app.core.security import compute_pin_lookup, create_access_token, get_password_hash, get_pin_hash
 from app.models.floor import Branch
 from app.models.invoicing import Invoice
@@ -37,10 +38,13 @@ from app.schemas.platform_orgs import (
     ExtendBody,
     ImpersonateBody,
     ImpersonationToken,
+    OpenEndedBody,
     OrganizationCreate,
     OrganizationUpdate,
     SubscriptionChange,
     SubscriptionUpdate,
+    TermAdd,
+    TermBody,
 )
 
 
@@ -91,6 +95,7 @@ def _sub_snapshot(sub: Subscription) -> Dict[str, Any]:
         "auto_renew": sub.auto_renew, "cancel_at_period_end": sub.cancel_at_period_end,
         "pending_billing_term": sub.pending_billing_term, "version": sub.version,
         "max_branches_override": sub.max_branches_override, "max_staff_override": sub.max_staff_override,
+        "trial_ends_at": sub.trial_ends_at.isoformat() if sub.trial_ends_at else None, "grace_days": sub.grace_days,
     }
 
 
@@ -284,7 +289,8 @@ async def organization_detail(db: AsyncSession, org_id: uuid.UUID) -> Dict[str, 
         "country": org.country, "status": org.status, "suspended_at": org.suspended_at, "category": org.category,
         "settings": effective_settings(org.category, org.settings), "settings_overrides": clean_overrides(org.settings),
         "suspension_reason": org.suspension_reason, "created_at": org.created_at, "subscription": sub_view,
-        "access": ent.access, "modules": await module_states(db, org_id, ent),
+        "access": ent.access, "access_ends_at": ent.access_ends_at, "block_reason": ent.block_reason,
+        "modules": await module_states(db, org_id, ent),
         "branches": await db.scalar(select(func.count()).select_from(Branch).where(Branch.organization_id == org_id)) or 0,
         "active_staff": await db.scalar(select(func.count()).select_from(StaffUser).where(
             StaffUser.organization_id == org_id, StaffUser.is_active.is_(True))) or 0,
@@ -425,16 +431,41 @@ async def _resolve_change(db: AsyncSession, sub: Subscription, change: Subscript
     return plan, term, q(price), preview
 
 
+async def change_shortens(db: AsyncSession, sub: Subscription, change: SubscriptionChange) -> bool:
+    """
+    Whether a plan, term or price change shortens access. Only a change that takes effect now on a paid subscription moves
+    the end (to now + the new term); a scheduled one waits for the renewal, and a trial keeps its period.
+    """
+    if not (change.plan_id or change.billing_term or change.price_amount is not None):
+        return False
+    if sub.status == SubscriptionStatus.TRIALING.value:
+        return False
+    preview = (await _resolve_change(db, sub, change))[3]
+    if preview.effective != EFFECTIVE_NOW:
+        return False
+    return shortens_access(sub, preview.new_period_end, sub.grace_days)
+
+
 async def preview_change(db: AsyncSession, org_id: uuid.UUID, change: SubscriptionChange) -> ChangePreview:
     sub = await load_subscription(db, org_id)
     return (await _resolve_change(db, sub, change))[3]
 
 
 async def update_subscription(db: AsyncSession, redis_client: aioredis.Redis, actor: PlatformPrincipal, org_id: uuid.UUID,
-                              payload: SubscriptionUpdate, meta: RequestMeta) -> Tuple[Subscription, Optional[ChangePreview], Optional[Invoice]]:
+                              payload: SubscriptionUpdate, meta: RequestMeta, *, allow_shortening: bool = False,
+                              ) -> Tuple[Subscription, Optional[ChangePreview], Optional[Invoice]]:
+    """
+    Change plan, term, price, auto-renew or limits. A change that shortens access (see `change_shortens`) is cleared by the
+    caller with step-up and four-eyes and passed `allow_shortening`; one the caller did not clear is refused.
+    """
     await load_org(db, org_id, lock=True)
     sub = await load_subscription(db, org_id, lock=True)
     check_version(sub, payload.version)
+    old_end = current_end(sub)
+    shortening = await change_shortens(db, sub, payload)
+    if shortening and not allow_shortening:
+        raise Conflict("This change now moves the end earlier; reload and retry", code="stale_version",
+                       details={"current_version": sub.version})
     before = _sub_snapshot(sub)
     preview: Optional[ChangePreview] = None
     invoice: Optional[Invoice] = None
@@ -491,30 +522,195 @@ async def update_subscription(db: AsyncSession, redis_client: aioredis.Redis, ac
         add_subscription_event(db, org_id, event_type, actor.admin.id, {**data, "reason": payload.reason})
     await append_audit(db, action="subscription.update", admin_id=actor.admin.id, target_type="organization", target_id=org_id,
                        before=before, after=_sub_snapshot(sub), reason=payload.reason, meta=meta)
+    if shortening:
+        await raise_alert(db, "subscription.shortened", AlertSeverity.WARNING,
+                          f"{actor.admin.email} changed organization {org_id}'s subscription so that it ends earlier, on "
+                          f"{sub.current_period_end:%d %b %Y}",
+                          {"by": actor.admin.email, "organization_id": org_id,
+                           "from": old_end.isoformat() if old_end else None,
+                           "to": sub.current_period_end.isoformat(), "reason": payload.reason})
     await commit_and_notify(db, redis_client, [org_id])
     return sub, preview, invoice
 
 
 async def extend_subscription(db: AsyncSession, redis_client: aioredis.Redis, actor: PlatformPrincipal, org_id: uuid.UUID,
                               payload: ExtendBody, meta: RequestMeta) -> Subscription:
-    await load_org(db, org_id, lock=True)
-    sub = await load_subscription(db, org_id, lock=True)
-    check_version(sub, payload.version)
+    """Add days to the current period: the older `/extend`, now the same rules as setting the term, auto-renew kept as is."""
+    sub = await load_subscription(db, org_id)
     if sub.current_period_end is None:
         raise ValidationFailed("The subscription has no end date to extend", code="open_ended")
-    before = _sub_snapshot(sub)
-    now = _now()
-    sub.current_period_end = max(sub.current_period_end, now) + timedelta(days=payload.days)
+    term = TermBody(add=TermAdd(unit="days", count=payload.days), reason=payload.reason, version=payload.version)
+    return await set_subscription_term(db, redis_client, actor, org_id, term, meta, keep_auto_renew=True,
+                                       action="subscription.extend", event="extended", event_data={"days": payload.days})
+
+
+# --- setting the term (when access ends) -------------------------------------------------------------------------------
+
+TERM_MIN_AHEAD = timedelta(hours=1)  # a past (or imminent) end is never a back door to suspending: use Suspend
+TERM_MAX_AHEAD = relativedelta(years=5)
+
+
+def current_end(sub: Subscription) -> Optional[datetime]:
+    """When the subscription's paid (or trial) time ends; None when it never does."""
     if sub.status == SubscriptionStatus.TRIALING.value:
-        sub.trial_ends_at = sub.current_period_end
+        return sub.trial_ends_at or sub.current_period_end
+    return sub.current_period_end
+
+
+def _access_end(sub: Subscription, end: Optional[datetime], grace_days: Optional[int]) -> Optional[datetime]:
+    """The instant full access ends for a given end and grace: a trial has no grace."""
+    if end is None or sub.status == SubscriptionStatus.TRIALING.value:
+        return end
+    return end + timedelta(days=settings.SUBSCRIPTION_GRACE_DAYS if grace_days is None else grace_days)
+
+
+def resolve_term(sub: Subscription, payload: TermBody, now: datetime) -> Tuple[datetime, bool]:
+    """
+    The new end, and whether it shortens access (an earlier lock instant than today's, or an end for an open-ended
+    subscription). Shortening needs a fresh step-up and goes through four-eyes approval.
+    """
+    old = current_end(sub)
+    if payload.ends_at is not None:
+        new = payload.ends_at.astimezone(timezone.utc)
+    else:
+        base = max(old, now) if old is not None else now
+        step = payload.add
+        new = base + (timedelta(days=step.count) if step.unit == "days" else relativedelta(months=step.count))
+    if new < now + TERM_MIN_AHEAD or new > now + TERM_MAX_AHEAD:
+        raise ValidationFailed("The end must be between one hour and five years from now; use Suspend to cut access now",
+                               code="term_out_of_range", details={"earliest": (now + TERM_MIN_AHEAD).isoformat(),
+                                                                  "latest": (now + TERM_MAX_AHEAD).isoformat()})
+    grace = payload.grace_days if "grace_days" in payload.model_fields_set else sub.grace_days
+    return new, shortens_access(sub, new, grace)
+
+
+def shortens_access(sub: Subscription, new_end: Optional[datetime], new_grace_days: Optional[int]) -> bool:
+    """
+    Whether moving the end to `new_end` (with `new_grace_days`) makes access end earlier than it does today: an earlier lock
+    instant (end plus grace), or an end for a subscription that had none. The one rule for every console path that moves an
+    end; each of them needs a fresh step-up and four-eyes approval when it shortens.
+    """
+    if new_end is None:
+        return False
+    old = current_end(sub)
+    if old is None:
+        return True
+    old_access = old if sub.status == SubscriptionStatus.TRIALING.value else grace_end(sub, old)
+    return _access_end(sub, new_end, new_grace_days) < old_access
+
+
+def _check_term_allowed(org: Organization, sub: Subscription) -> None:
+    if org.status == OrgStatus.CANCELLED.value:
+        raise Conflict("The organization is cancelled", code="org_cancelled")
+    if sub.status in (SubscriptionStatus.CANCELLED.value, SubscriptionStatus.PAUSED.value):
+        raise Conflict("Restart a cancelled or paused subscription with Activate, which keeps an invoice trail",
+                       code="use_activate")
+
+
+async def _void_stale_renewal(db: AsyncSession, sub: Subscription, old_end: Optional[datetime],
+                              new_end: Optional[datetime], actor_id: uuid.UUID) -> Optional[str]:
+    """
+    Moving the end leaves the renewal invoice for the old period start pointing at a period that no longer exists; paying it
+    later would apply that stale period. Void it (giving back any credit it took), or refuse when money was already paid.
+    """
+    if old_end is None or old_end == new_end:
+        return None
+    invoice = await db.scalar(select(Invoice).where(
+        Invoice.subscription_id == sub.id, Invoice.kind == InvoiceKind.RENEWAL.value, Invoice.period_start == old_end,
+        Invoice.status == InvoiceStatus.OPEN.value).with_for_update())
+    if invoice is None:
+        return None
+    if invoice.amount_paid > ZERO:
+        raise Conflict("The open renewal invoice is partly paid; settle or void it first",
+                       code="renewal_invoice_partially_paid", details={"invoice": invoice.number})
+    sub.credit_balance = q(sub.credit_balance + invoice.credit_applied)
+    invoice.status, invoice.voided_at, invoice.void_reason = InvoiceStatus.VOID.value, _now(), "term_changed"
+    add_subscription_event(db, sub.organization_id, "invoice_voided", actor_id, {"invoice": invoice.number, "reason": "term_changed"})
+    return invoice.number
+
+
+async def set_subscription_term(db: AsyncSession, redis_client: aioredis.Redis, actor: PlatformPrincipal, org_id: uuid.UUID,
+                                payload: TermBody, meta: RequestMeta, *, allow_shortening: bool = False,
+                                keep_auto_renew: bool = False,
+                                action: str = "subscription.set_term", event: str = "term_set",
+                                event_data: Optional[Dict[str, Any]] = None) -> Subscription:
+    """
+    Set when the subscription ends. The caller applies step-up and four-eyes to a shortening (see `resolve_term`) and says
+    so with `allow_shortening`; this re-derives everything under row locks, so a stale `version` is refused rather than
+    overwritten and a shortening the caller did not clear is refused.
+    A suspended organization keeps its new end but stays suspended until reinstated.
+    """
+    org = await load_org(db, org_id, lock=True)
+    sub = await load_subscription(db, org_id, lock=True)
+    check_version(sub, payload.version)
+    _check_term_allowed(org, sub)
+    now = _now()
+    new_end, shortening = resolve_term(sub, payload, now)
+    if shortening and not allow_shortening:  # only reachable if the state moved under the caller's step-up/approval check
+        raise Conflict("This change now moves the end earlier; reload and retry", code="stale_version",
+                       details={"current_version": sub.version})
+    auto_renew = sub.auto_renew if keep_auto_renew else payload.auto_renew
+    if auto_renew and not keep_auto_renew and billing_service.renewal_terms(sub)[1] <= ZERO:
+        raise ValidationFailed("A free subscription cannot renew itself; set an end date and extend it when due",
+                               code="free_cannot_auto_renew")
+
+    before = _sub_snapshot(sub)
+    old_end = current_end(sub)
+    voided = await _void_stale_renewal(db, sub, old_end, new_end, actor.admin.id)
+    if sub.status == SubscriptionStatus.TRIALING.value:
+        sub.trial_ends_at = new_end
     elif sub.status in (SubscriptionStatus.PAST_DUE.value, SubscriptionStatus.EXPIRED.value):
         sub.status = SubscriptionStatus.ACTIVE.value
+    sub.current_period_end = new_end
     sub.grace_until = None
+    if "grace_days" in payload.model_fields_set:
+        sub.grace_days = payload.grace_days
+    sub.auto_renew = auto_renew
     sub.version += 1
-    add_subscription_event(db, org_id, "extended", actor.admin.id, {"days": payload.days, "reason": payload.reason,
-                                                                    "new_end": sub.current_period_end.isoformat()})
-    await append_audit(db, action="subscription.extend", admin_id=actor.admin.id, target_type="organization", target_id=org_id,
-                       before=before, after=_sub_snapshot(sub), reason=payload.reason, meta=meta)
+    if org.status == OrgStatus.PAST_DUE.value and sub.status == SubscriptionStatus.ACTIVE.value:
+        org.status = OrgStatus.ACTIVE.value
+
+    change = {"from": old_end.isoformat() if old_end else None, "to": new_end.isoformat(), "grace_days": sub.grace_days,
+              "auto_renew": sub.auto_renew, "shortened": shortening, "voided_invoice": voided}
+    add_subscription_event(db, org_id, event, actor.admin.id, {**change, **(event_data or {}), "reason": payload.reason})
+    await append_audit(db, action=action, admin_id=actor.admin.id, target_type="organization", target_id=org_id,
+                       before=before, after={**_sub_snapshot(sub), "voided_invoice": voided}, reason=payload.reason, meta=meta)
+    if shortening:
+        await raise_alert(db, "subscription.shortened", AlertSeverity.WARNING,
+                          f"{actor.admin.email} moved the end of organization {org_id}'s subscription earlier, to {new_end:%d %b %Y}",
+                          {"by": actor.admin.email, "organization_id": org_id, "from": change["from"], "to": change["to"],
+                           "reason": payload.reason})
+    await commit_and_notify(db, redis_client, [org_id])
+    return sub
+
+
+async def make_open_ended(db: AsyncSession, redis_client: aioredis.Redis, actor: PlatformPrincipal, org_id: uuid.UUID,
+                          payload: OpenEndedBody, meta: RequestMeta) -> Subscription:
+    """Remove the end date: the business keeps full access with no end. Super admins only, behind step-up and four-eyes."""
+    org = await load_org(db, org_id, lock=True)
+    sub = await load_subscription(db, org_id, lock=True)
+    check_version(sub, payload.version)
+    _check_term_allowed(org, sub)
+    if sub.status == SubscriptionStatus.TRIALING.value:
+        raise Conflict("A trial cannot be made open-ended; activate it first", code="trialing")
+    if sub.current_period_end is None:
+        raise Conflict("The subscription already has no end date", code="already_open_ended")
+
+    before = _sub_snapshot(sub)
+    old_end = sub.current_period_end
+    voided = await _void_stale_renewal(db, sub, old_end, None, actor.admin.id)
+    sub.current_period_end = sub.grace_until = None
+    sub.status, sub.auto_renew, sub.cancel_at_period_end = SubscriptionStatus.ACTIVE.value, False, False
+    sub.version += 1
+    if org.status == OrgStatus.PAST_DUE.value:
+        org.status = OrgStatus.ACTIVE.value
+    add_subscription_event(db, org_id, "made_open_ended", actor.admin.id,
+                           {"from": old_end.isoformat(), "voided_invoice": voided, "reason": payload.reason})
+    await append_audit(db, action="subscription.open_ended", admin_id=actor.admin.id, target_type="organization", target_id=org_id,
+                       before=before, after={**_sub_snapshot(sub), "voided_invoice": voided}, reason=payload.reason, meta=meta)
+    await raise_alert(db, "subscription.open_ended", AlertSeverity.CRITICAL,
+                      f"{actor.admin.email} removed the end date of organization {org_id}'s subscription",
+                      {"by": actor.admin.email, "organization_id": org_id, "from": old_end.isoformat(), "reason": payload.reason})
     await commit_and_notify(db, redis_client, [org_id])
     return sub
 

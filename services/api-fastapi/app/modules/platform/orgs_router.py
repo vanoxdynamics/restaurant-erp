@@ -1,7 +1,7 @@
 """Platform API: subscribers, subscriptions, modules, plans and the dashboard."""
 
 import uuid
-from typing import Any, Awaitable, Callable, List, Optional
+from typing import Any, Awaitable, Callable, List, Optional, Tuple
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
@@ -41,6 +41,7 @@ from app.schemas.platform_orgs import (
     ImpersonateBody,
     ImpersonationToken,
     ModuleOverrideBody,
+    OpenEndedBody,
     OrganizationCreate,
     OrganizationCreated,
     OrganizationDetail,
@@ -54,6 +55,7 @@ from app.schemas.platform_orgs import (
     SubscriptionRead,
     SubscriptionUpdate,
     SubscriptionUpdated,
+    TermBody,
 )
 
 SUPER, BILLING, SUPPORT, READ = (PlatformRole.SUPER_ADMIN, PlatformRole.BILLING, PlatformRole.SUPPORT, PlatformRole.READ_ONLY)
@@ -84,6 +86,19 @@ async def run_once(guard: IdempotencyGuard, payload: Any, status_code: int, work
         return cached.as_response()
     try:
         result = await work()
+    except Exception:
+        await guard.release()
+        raise
+    return await guard.complete(status_code, result)
+
+
+async def _once(guard: IdempotencyGuard, payload: Any, work: Callable[[], Awaitable[Tuple[int, BaseModel]]]):
+    """`run_once` for work whose status code depends on the outcome (200 applied, 202 waiting for approval)."""
+    cached = await guard.begin(payload)
+    if cached:
+        return cached.as_response()
+    try:
+        status_code, result = await work()
     except Exception:
         await guard.release()
         raise
@@ -279,18 +294,43 @@ async def preview_change(org_id: uuid.UUID, body: SubscriptionChange, db: AsyncS
     return await org_service.preview_change(db, org_id, body)
 
 
-@router.put("/organizations/{org_id}/subscription")
+@router.put("/organizations/{org_id}/subscription", responses={202: {"model": ApprovalRead}})
 async def update_subscription(org_id: uuid.UUID, body: SubscriptionUpdate, request: Request,
                               actor: PlatformPrincipal = Depends(money_roles),
                               guard: IdempotencyGuard = Depends(idempotent("subscription")),
                               db: AsyncSession = Depends(get_db), redis_client: aioredis.Redis = Depends(get_redis)):
-    """Change plan, billing term (monthly/yearly), price, auto-renew or limits. Needs the current `version`."""
-    async def work() -> SubscriptionUpdated:
-        sub, preview, invoice = await org_service.update_subscription(db, redis_client, actor, org_id, body, request_meta(request))
+    """
+    Change plan, billing term (monthly/yearly), price, auto-renew or limits. Needs the current `version`. A change effective
+    now restarts the period; when that ends access earlier (yearly to monthly mid-year, or a first end for an open-ended
+    subscription) it needs a fresh step-up and a second super admin's approval (202 with the approval), unless you are the
+    only one, exactly like moving the end earlier with the term endpoint. Scheduling it for the next renewal does not.
+    """
+    meta = request_meta(request)
+    current = await org_service.load_subscription(db, org_id)
+    shortening = await org_service.change_shortens(db, current, body)
+    db.expunge(current)  # the service reloads it under row locks and re-checks, so a race cannot slip a shortening past
+
+    async def execute() -> SubscriptionUpdated:
+        sub, preview, invoice = await org_service.update_subscription(db, redis_client, actor, org_id, body, meta,
+                                                                      allow_shortening=shortening)
         return SubscriptionUpdated(subscription=SubscriptionRead.model_validate(sub),
                                    change=ChangePreviewRead(**preview.__dict__) if preview else None,
                                    invoice_number=invoice.number if invoice else None)
-    return await run_once(guard, {"org": str(org_id), **body.model_dump(mode="json")}, status.HTTP_200_OK, work)
+
+    async def work() -> Tuple[int, BaseModel]:
+        if not shortening:
+            return status.HTTP_200_OK, await execute()
+        assert_step_up(actor)
+        mode, result = await approvals_service.gate(
+            db, redis_client, actor, action="subscription.shortening_change",
+            summary=f"Change organization {org_id}'s subscription so that it ends earlier",
+            payload={"organization_id": str(org_id), **body.model_dump(mode="json", exclude_unset=True)},
+            reason=body.reason, meta=meta, execute=execute)
+        if mode == "pending":
+            return status.HTTP_202_ACCEPTED, ApprovalRead(**result)
+        return status.HTTP_200_OK, result
+
+    return await _once(guard, {"org": str(org_id), **body.model_dump(mode="json")}, work)
 
 
 @router.post("/organizations/{org_id}/subscription/extend")
@@ -303,6 +343,68 @@ async def extend_subscription(org_id: uuid.UUID, body: ExtendBody, request: Requ
         sub = await org_service.extend_subscription(db, redis_client, actor, org_id, body, request_meta(request))
         return SubscriptionRead.model_validate(sub)
     return await run_once(guard, {"org": str(org_id), **body.model_dump(mode="json")}, status.HTTP_200_OK, work)
+
+
+@router.put("/organizations/{org_id}/subscription/term", response_model=OrganizationDetail,
+            responses={202: {"model": ApprovalRead}})
+async def set_subscription_term(org_id: uuid.UUID, body: TermBody, request: Request,
+                                actor: PlatformPrincipal = Depends(money_roles),
+                                guard: IdempotencyGuard = Depends(idempotent("term")),
+                                db: AsyncSession = Depends(get_db), redis_client: aioredis.Redis = Depends(get_redis)):
+    """
+    Set when the subscription ends: `ends_at`, or `add` days/months; optionally `grace_days` (null: platform default) and
+    `auto_renew`. Needs the current `version`. Moving the end earlier (or giving an open-ended subscription an end) needs a
+    fresh step-up and a second super admin's approval (202 with the approval), unless you are the only one. Cancelled or
+    paused subscriptions are restarted with Activate (409 `use_activate`); a suspended business stays suspended.
+    """
+    meta = request_meta(request)
+    sub = await org_service.load_subscription(db, org_id)
+    _, shortening = org_service.resolve_term(sub, body, org_service._now())
+    db.expunge(sub)  # the service reloads it under row locks and re-checks `version`, so a race cannot slip a shortening past
+
+    async def execute() -> OrganizationDetail:
+        await org_service.set_subscription_term(db, redis_client, actor, org_id, body, meta, allow_shortening=shortening)
+        return OrganizationDetail.model_validate(await org_service.organization_detail(db, org_id))
+
+    async def work() -> Tuple[int, BaseModel]:
+        if not shortening:
+            return status.HTTP_200_OK, await execute()
+        assert_step_up(actor)
+        mode, result = await approvals_service.gate(
+            db, redis_client, actor, action="subscription.shorten_term",
+            summary=f"Move the end of organization {org_id}'s subscription earlier",
+            payload={"organization_id": str(org_id), **body.model_dump(mode="json", exclude_unset=True)},
+            reason=body.reason, meta=meta, execute=execute)
+        if mode == "pending":
+            return status.HTTP_202_ACCEPTED, ApprovalRead(**result)
+        return status.HTTP_200_OK, result
+
+    return await _once(guard, {"org": str(org_id), **body.model_dump(mode="json", exclude_unset=True)}, work)
+
+
+@router.post("/organizations/{org_id}/subscription/open-ended", response_model=OrganizationDetail,
+             responses={202: {"model": ApprovalRead}})
+async def make_open_ended(org_id: uuid.UUID, body: OpenEndedBody, request: Request,
+                          actor: PlatformPrincipal = Depends(require_step_up(SUPER)),
+                          db: AsyncSession = Depends(get_db), redis_client: aioredis.Redis = Depends(get_redis)):
+    """
+    Remove the end date (unlimited access). Super admins only, after a fresh step-up; a second super admin must approve
+    (202 with the approval) whenever one exists, even with PLATFORM_FOUR_EYES off.
+    """
+    meta = request_meta(request)
+
+    async def execute() -> OrganizationDetail:
+        await org_service.make_open_ended(db, redis_client, actor, org_id, body, meta)
+        return OrganizationDetail.model_validate(await org_service.organization_detail(db, org_id))
+
+    mode, result = await approvals_service.gate(
+        db, redis_client, actor, action="subscription.open_ended",
+        summary=f"Remove the end date of organization {org_id}'s subscription",
+        payload={"organization_id": str(org_id), **body.model_dump(mode="json")}, reason=body.reason, meta=meta, execute=execute,
+        always=True)
+    if mode == "pending":
+        return JSONResponse(ApprovalRead(**result).model_dump(mode="json"), status_code=status.HTTP_202_ACCEPTED)
+    return result
 
 
 # --- per-subscriber modules / impersonation -------------------------------------------------------------------------------

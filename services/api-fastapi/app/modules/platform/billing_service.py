@@ -181,6 +181,15 @@ async def issue_renewal_invoice(db: AsyncSession, org: Organization, sub: Subscr
     return invoice, True
 
 
+def renews_itself(sub: Subscription) -> bool:
+    """
+    Whether the sweep may issue the next renewal on its own. Time is only ever added by an operator or by real money: a
+    renewal that costs nothing would be created already paid and advance the period forever, so a free subscription never
+    renews itself, whatever `auto_renew` says. A priced renewal paid from account credit is fine: the credit was money.
+    """
+    return sub.auto_renew and renewal_terms(sub)[1] > ZERO
+
+
 def apply_renewal(org: Organization, sub: Subscription, invoice: Invoice, now: datetime) -> None:
     """A renewal invoice was settled: start the next period and apply any scheduled term change."""
     old_end = sub.current_period_end
@@ -347,7 +356,7 @@ async def _process(db: AsyncSession, sub: Subscription, org: Organization, now: 
                     "to avoid losing the ability to make changes.\n")
                 summary["past_due"] += 1
                 changed = True
-            if sub.auto_renew and await find_renewal_invoice(db, sub, end) is None:
+            if renews_itself(sub) and await find_renewal_invoice(db, sub, end) is None:
                 invoice, _ = await issue_renewal_invoice(db, org, sub, None)
                 summary["invoices_issued"] += 1
                 changed = changed or invoice.status == InvoiceStatus.PAID.value  # fully covered by credit: access changed
@@ -364,7 +373,7 @@ async def _process(db: AsyncSession, sub: Subscription, org: Organization, now: 
         return changed
 
     left = _days_left(end, now)
-    if sub.auto_renew and not sub.cancel_at_period_end and left <= settings.BILLING_INVOICE_LEAD_DAYS \
+    if renews_itself(sub) and not sub.cancel_at_period_end and left <= settings.BILLING_INVOICE_LEAD_DAYS \
             and await find_renewal_invoice(db, sub, end) is None:
         invoice, _ = await issue_renewal_invoice(db, org, sub, None)
         summary["invoices_issued"] += 1
