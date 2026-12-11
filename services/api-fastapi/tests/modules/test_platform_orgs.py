@@ -227,10 +227,11 @@ async def test_suspend_cuts_off_tenant_immediately_and_reinstate_restores(client
     assert r.status_code == 200 and r.json()["status"] == "suspended" and r.json()["access"] == "blocked"
     assert r.json()["suspension_reason"] == "unpaid invoice 42"
 
-    # The existing token is dead, and a fresh sign-in gets nothing but a clear "suspended".
+    # The existing token is dead, and a fresh sign-in is refused with a clear "suspended".
     assert (await client.get(f"{API}/orders", headers=tenant)).status_code == 401
-    fresh = await tenant_login(client, org_body(pro))
-    r = await client.get(f"{API}/orders", headers=fresh)
+    body = org_body(pro)
+    r = await client.post(f"{API}/staff/auth/login",
+                          json={"username": body["owner"]["username"], "password": "owner-password-1"})
     assert r.status_code == 403 and r.json()["error"]["code"] == "organization_suspended"
     assert any(e["type"] == "access.revoked" and e["topic"].value == "entitlements" for e in events)
 

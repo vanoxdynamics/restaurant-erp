@@ -424,7 +424,8 @@ async def test_the_platform_kill_switch_refuses_the_lease(client, db, redis_clie
 async def test_a_suspended_or_lapsed_business_gets_no_lease(client, db, redis_client, branch, owner, manager):
     device = await ready(client, db, owner, manager, branch)
     await _set_org_status(db, redis_client, branch.organization_id, "suspended")
-    assert refused(await client.post(LEASE, headers=device), "subscription_inactive")
+    r = await client.post(LEASE, headers=device)  # a locked business's device is refused before the lease is considered
+    assert r.status_code == 403 and r.json()["error"]["code"] == "organization_suspended"
     await _set_org_status(db, redis_client, branch.organization_id, "active")
     assert (await client.post(LEASE, headers=device)).status_code == 200
     await _set_subscription(db, redis_client, branch.organization_id, "cancelled")

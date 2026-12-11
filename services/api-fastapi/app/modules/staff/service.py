@@ -26,7 +26,8 @@ from app.core.clock import business_date, utcnow
 from app.core.config import settings
 from app.core.enums import AuditAction, PaymentMode, PaymentStatus, Role, ShiftStatus
 from app.core.errors import Conflict, Forbidden, NotFound, Unauthorized
-from app.core.entitlements import compute_entitlements, enforce_limit
+from app.core.database import scope_session
+from app.core.entitlements import BLOCKED, blocked_error, compute_entitlements, enforce_limit, get_entitlements
 from app.core.events import commit
 from app.core.lookups import get_or_404
 from app.core.pagination import PageParams, paginate
@@ -73,6 +74,21 @@ def _issue_token(user: StaffUser, auth_method: str) -> TokenResponse:
     )
 
 
+async def _start_session(
+    db: AsyncSession, redis_client: aioredis.Redis, user: StaffUser, auth_method: str
+) -> TokenResponse:
+    """
+    Issue a session to someone whose credentials were just verified, unless their business is locked. Runs only after the
+    credential check, so a wrong password for a locked business gets the same 401 as for any other and probing a username
+    says nothing about its business. A read-only business still signs in: it can read its data.
+    """
+    await scope_session(db, user.organization_id)
+    ent = await get_entitlements(db, user.organization_id, redis_client)
+    if ent.access == BLOCKED:
+        raise blocked_error(ent, owner=user.role == Role.OWNER.value)
+    return _issue_token(user, auth_method)
+
+
 async def _record_failed_login(
     db: AsyncSession, limiter: LoginRateLimiter, branch_id: Optional[uuid.UUID], details: dict
 ) -> None:
@@ -101,7 +117,7 @@ async def login_with_pin(
         raise Unauthorized("Invalid PIN")
 
     await limiter.reset()
-    return _issue_token(user, "pin")
+    return await _start_session(db, redis_client, user, "pin")
 
 
 async def _login_staff_with_pin(
@@ -129,7 +145,7 @@ async def _login_staff_with_pin(
 
     await device_limiter.reset()
     await staff_limiter.reset()
-    return _issue_token(user, "pin")
+    return await _start_session(db, redis_client, user, "pin")
 
 
 # Unambiguous characters only (no 0/O, 1/I/L) so a code can be read aloud or typed from a screen.
@@ -248,7 +264,7 @@ async def login_with_password(
         user.hashed_password = new_hash
         await commit(db)
     await user_limiter.reset()
-    return _issue_token(user, "pwd")
+    return await _start_session(db, redis_client, user, "pwd")
 
 
 def _check_can_manage(actor: CurrentUser, role: Role, branch_id: Optional[uuid.UUID]) -> None:

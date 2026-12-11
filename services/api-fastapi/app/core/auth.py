@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
 from app.core.database import get_db, scope_session
-from app.core.entitlements import SAFE_METHODS, enforce_access, enforce_module, get_entitlements
+from app.core.entitlements import BLOCKED, SAFE_METHODS, blocked_error, enforce_access, enforce_module, get_entitlements
 from app.core.enums import MANAGER_ROLES, ROLE_RANK, BusinessCategory, Role
 from app.core.errors import ApprovalRequired, Forbidden, NotFound, Unauthorized
 from app.core.redis import get_redis
@@ -187,9 +187,25 @@ async def load_device(db: AsyncSession, x_device_token: Optional[str]) -> Device
     return device
 
 
-async def require_device(x_device_token: Optional[str] = Header(default=None), db: AsyncSession = Depends(get_db)) -> Device:
-    """The linked device making this request (X-Device-Token), as a record. 401 `device_revoked` once it has been cut off."""
-    return await load_device(db, x_device_token)
+async def require_device(
+    x_device_token: Optional[str] = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+    redis_client: aioredis.Redis = Depends(get_redis),
+) -> Device:
+    """
+    The linked device making this request (X-Device-Token), as a record. 401 `device_revoked` once it has been cut off, and
+    403 `organization_suspended` / `subscription_ended` while its business is locked, so a locked shop's tablet no longer
+    lists staff names or its branch. A read-only business still gets through: its staff can sign in and read.
+    """
+    device = await load_device(db, x_device_token)
+    branch = await db.get(Branch, device.branch_id)
+    if branch is None:
+        raise _device_not_linked()
+    await scope_session(db, branch.organization_id)
+    ent = await get_entitlements(db, branch.organization_id, redis_client)
+    if ent.access == BLOCKED:
+        raise blocked_error(ent)
+    return device
 
 
 async def require_print_station(
@@ -232,7 +248,7 @@ async def get_current_user(
     await scope_session(db, user.organization_id)  # database-level backstop: this request can only see its own organization
     if user.impersonated_by is not None and request.method.upper() not in SAFE_METHODS:
         raise Forbidden("Support sessions are read-only", code="impersonation_read_only")
-    enforce_access(await get_entitlements(db, user.organization_id, redis_client), request.method)
+    enforce_access(await get_entitlements(db, user.organization_id, redis_client), request.method, owner=user.is_owner)
     return user
 
 

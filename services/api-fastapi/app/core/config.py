@@ -3,7 +3,7 @@ import re
 import uuid
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Dict, List, Literal
+from typing import Annotated, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo
 
 from pydantic import field_validator, model_validator
@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     # false: a lapsed, cancelled, paused or missing subscription is read-only (only an operator suspend blocks).
     # true: it is blocked outright, like a suspension. Turn on once every legitimate business has an end date.
     SUBSCRIPTION_HARD_LOCK: bool = False
+    # Phone or email shown to a locked business's owner (never to staff). Empty: no contact is shown.
+    PLATFORM_SUPPORT_CONTACT: Optional[str] = None
     TRIAL_DAYS: int = 14
     ENTITLEMENT_CACHE_SECONDS: int = 60
     BILLING_INVOICE_LEAD_DAYS: int = 14  # renewal invoice is issued this many days before the period ends

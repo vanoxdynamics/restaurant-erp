@@ -285,6 +285,11 @@ def _while_ended() -> str:
     return " and kept until you renew" if settings.SUBSCRIPTION_HARD_LOCK else " and stays readable"
 
 
+def _locks(sub: Subscription) -> bool:
+    """Whether the sweep just ended this subscription in a way that locks the business, so open sockets must close now."""
+    return settings.SUBSCRIPTION_HARD_LOCK and sub.status in (SubscriptionStatus.EXPIRED.value, SubscriptionStatus.CANCELLED.value)
+
+
 def _sync_org(org: Organization, status: str) -> None:
     """Keep the organization's headline status in step; never touch suspended or cancelled organizations."""
     if org.status in (OrgStatus.SUSPENDED.value, OrgStatus.CANCELLED.value):
@@ -402,7 +407,7 @@ async def run_billing_sweep(now: Optional[datetime] = None, redis_client: Option
                         continue
                     org = await db.get(Organization, sub.organization_id)
                     if await _process(db, sub, org, now, summary):
-                        await commit_and_notify(db, redis_client, [org.id])
+                        await commit_and_notify(db, redis_client, [org.id], revoked=_locks(sub))
                     else:
                         await db.commit()  # reminders and invoices persist without telling clients anything changed
             except Exception:

@@ -106,6 +106,10 @@ async def revoke_device(db: AsyncSession, user: CurrentUser, device_id: uuid.UUI
     return device
 
 
+# A lease is not issued when less than this is left before the business's access ends: it would be useless.
+MIN_LEASE = timedelta(minutes=15)
+
+
 def _refused(reason: str, message: str) -> Forbidden:
     return Forbidden(message, code="offline_not_allowed", details={"reason": reason})
 
@@ -114,6 +118,7 @@ async def issue_lease(db: AsyncSession, redis_client: aioredis.Redis, device: De
     """
     A fresh offline lease for `device`, when all three switches are on and the business has full access. Nothing is stored:
     the lease is signed, and simply not renewing it is what makes a switch, a lapse or a suspension reach a device offline.
+    It expires after the business's offline hours or when its full access ends, whichever is first.
     """
     branch = await db.get(Branch, device.branch_id)
     if branch is None or not branch.is_active:
@@ -131,6 +136,13 @@ async def issue_lease(db: AsyncSession, redis_client: aioredis.Redis, device: De
     if not device.offline_enabled or device.series_letter is None:
         raise _refused("device_disabled", "Offline billing is not enabled on this device")
 
+    # Never past the end of full access, so an offline device cannot bill on after the subscription (and grace) ran out.
+    lifetime = timedelta(hours=org.offline_max_hours)
+    if ent.access_ends_at is not None:
+        lifetime = min(lifetime, ent.access_ends_at - utcnow())
+        if lifetime < MIN_LEASE:
+            raise _refused("subscription_ending", "The subscription ends too soon to bill offline")
+
     lease = create_access_token(
         device.device_id,
         claims={
@@ -141,7 +153,7 @@ async def issue_lease(db: AsyncSession, redis_client: aioredis.Redis, device: De
             "max_sales": org.offline_max_sales,
             "max_cash": str(org.offline_max_cash),
         },
-        expires_delta=timedelta(hours=org.offline_max_hours),
+        expires_delta=lifetime,
     )
     claims = decode_offline_lease(lease) or {}
     return OfflineLeaseRead(

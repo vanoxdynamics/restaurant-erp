@@ -27,8 +27,9 @@ async def offline_lease(
 ):
     """
     The device's permission to bill offline for a while (X-Device-Token only, no staff session). Refused with 403
-    `offline_not_allowed` and `details.reason`: `subscription_inactive`, `module_disabled`, `business_disabled` or
-    `device_disabled`. A revoked device gets 401 `device_revoked`.
+    `offline_not_allowed` and `details.reason`: `subscription_inactive`, `subscription_ending` (full access ends within
+    15 minutes), `module_disabled`, `business_disabled` or `device_disabled`. A revoked device gets 401 `device_revoked`, and
+    a locked business 403 `organization_suspended` / `subscription_ended`. The lease never outlives the business's access.
     """
     return await service.issue_lease(db, redis_client, device)
 

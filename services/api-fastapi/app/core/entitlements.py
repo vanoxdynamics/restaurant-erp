@@ -222,19 +222,27 @@ async def compute_entitlements(db: AsyncSession, org_id: uuid.UUID) -> Entitleme
     )
 
 
+async def cached_entitlements(redis_client: aioredis.Redis, org_id: uuid.UUID) -> Optional[Entitlements]:
+    """The cached result while it is still valid, or None (absent, expired, unreadable or Redis unavailable)."""
+    try:
+        raw = await redis_client.get(_cache_key(org_id))
+        if raw:
+            cached = Entitlements.from_json(raw)
+            if cached.valid_until is None or cached.valid_until > _now():
+                return cached
+    except (aioredis.RedisError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
 async def get_entitlements(
     db: AsyncSession, org_id: uuid.UUID, redis_client: Optional[aioredis.Redis] = None
 ) -> Entitlements:
     """Cached lookup. Redis trouble never blocks a request: it falls back to the database."""
     if redis_client is not None:
-        try:
-            raw = await redis_client.get(_cache_key(org_id))
-            if raw:
-                cached = Entitlements.from_json(raw)
-                if cached.valid_until is None or cached.valid_until > _now():
-                    return cached
-        except (aioredis.RedisError, ValueError, TypeError, KeyError):
-            pass
+        cached = await cached_entitlements(redis_client, org_id)
+        if cached is not None:
+            return cached
 
     result = await compute_entitlements(db, org_id)
     if redis_client is not None:
@@ -260,19 +268,32 @@ async def invalidate_all_entitlements(redis_client: aioredis.Redis) -> None:
         await redis_client.delete(*keys)
 
 
-def blocked_error(ent: Entitlements) -> Forbidden:
-    """The refusal for a blocked organization: the operator's switch, or a subscription that has ended."""
-    if ent.block_reason is None or ent.block_reason in ORGANIZATION_REASONS:
-        return Forbidden("This organization is suspended", code="organization_suspended",
-                         details={"reason": ent.block_reason or SUSPENDED})
-    return Forbidden("The subscription has ended", code="subscription_ended",
-                     details={"reason": ent.block_reason,
-                              "ended_at": ent.access_ends_at.isoformat() if ent.access_ends_at else None})
+INACTIVE_MESSAGE = "This business's account is inactive. Please contact the owner."
 
 
-def enforce_access(ent: Entitlements, method: str) -> None:
+def blocked_error(ent: Entitlements, *, owner: bool = False) -> Forbidden:
+    """
+    The refusal for a blocked organization: the operator's switch, or a subscription that has ended. Only the owner is told
+    why, when, and whom to call; everyone else gets `{reason: "inactive"}` and no dates, plan or price.
+    """
+    suspended = ent.block_reason is None or ent.block_reason in ORGANIZATION_REASONS
+    code = "organization_suspended" if suspended else "subscription_ended"
+    if not owner:
+        return Forbidden(INACTIVE_MESSAGE, code=code, details={"reason": "inactive"})
+    contact = settings.PLATFORM_SUPPORT_CONTACT
+    if suspended:
+        return Forbidden("This business has been suspended", code=code,
+                         details={"reason": ent.block_reason or SUSPENDED, "support_contact": contact})
+    ended = ent.access_ends_at
+    return Forbidden(f"Your subscription ended on {ended:%d %b %Y}" if ended else "Your subscription has ended", code=code,
+                     details={"reason": ent.block_reason, "ended_at": ended.isoformat() if ended else None,
+                              "support_contact": contact})
+
+
+def enforce_access(ent: Entitlements, method: str, *, owner: bool = False) -> None:
+    """Refuse a blocked organization outright, and writes to a read-only one. `owner` decides how much the refusal says."""
     if ent.access == BLOCKED:
-        raise blocked_error(ent)
+        raise blocked_error(ent, owner=owner)
     if ent.access == READ_ONLY and method.upper() not in SAFE_METHODS:
         raise Forbidden("The subscription is not active; this account is read-only", code="subscription_inactive",
                         details={"subscription_status": ent.subscription_status})

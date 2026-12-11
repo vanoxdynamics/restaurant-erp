@@ -8,20 +8,29 @@ The server replies {"type": "ready", "channel": ...} or closes with 4401 (auth f
 4403 (no access to the branch or topic). After that the stream is server → client only;
 clients may send {"type": "ping"} and receive {"type": "pong"}. The server pings every 25s
 and closes idle connections after 60s. After any reconnect, refetch state over REST.
+
+A locked business (suspended, or its subscription has ended) is refused at the handshake with 4403, and an open
+stream is closed with 4403 at the next server ping after the lock, after an {"type": "access.revoked"} message. That
+covers a subscription running out on its own, which no operator action announces.
 """
 
 import asyncio
 import json
+import logging
 import uuid
 from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.auth import CurrentUser, can_access_branch, resolve_token
-from app.core.database import AsyncSessionLocal
+from app.core.database import AsyncSessionLocal, scope_session
+from app.core.entitlements import BLOCKED, Entitlements, cached_entitlements, get_entitlements
 from app.core.enums import Role, Topic
 from app.core.errors import Unauthorized
+from app.core.redis import redis_client as make_redis_client
 from app.realtime.connection_manager import channel_name, realtime_manager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ws", tags=["Realtime WebSockets"])
 
@@ -34,6 +43,20 @@ TOPIC_ROLES = {
     Topic.BILLING: {Role.OWNER, Role.MANAGER, Role.CASHIER},
     Topic.KOTS: {Role.OWNER, Role.MANAGER, Role.CAPTAIN, Role.KITCHEN, Role.WAITER, Role.CASHIER},
 }
+
+
+async def _org_entitlements(org_id: uuid.UUID) -> Entitlements:
+    """The organization's access as a REST request would see it: one Redis read when cached, the database only on a miss."""
+    client = make_redis_client()
+    try:
+        cached = await cached_entitlements(client, org_id)
+        if cached is not None:
+            return cached
+        async with AsyncSessionLocal() as db:
+            await scope_session(db, org_id)
+            return await get_entitlements(db, org_id, client)
+    finally:
+        await client.aclose()
 
 
 async def authenticate_ws(websocket: WebSocket, branch_id: uuid.UUID, topic: Topic) -> Optional[CurrentUser]:
@@ -52,12 +75,25 @@ async def authenticate_ws(websocket: WebSocket, branch_id: uuid.UUID, topic: Top
     if not can_access_branch(user, branch_id) or (allowed_roles and user.role not in allowed_roles):
         await websocket.close(code=4403)
         return None
+    if (await _org_entitlements(user.organization_id)).access == BLOCKED:
+        await websocket.close(code=4403)
+        return None
     return user
 
 
-async def _keepalive(websocket: WebSocket) -> None:
+async def _keepalive(websocket: WebSocket, org_id: uuid.UUID) -> None:
+    """Ping, and close the stream once the business is locked (checked at every ping)."""
     while True:
         await asyncio.sleep(PING_INTERVAL_SECONDS)
+        try:
+            locked = (await _org_entitlements(org_id)).access == BLOCKED
+        except Exception:  # a store hiccup skips one check; it must not end the checks for the life of the socket
+            logger.warning("Could not re-check access for a live socket of organization %s", org_id, exc_info=True)
+            locked = False
+        if locked:
+            await websocket.send_json({"type": "access.revoked", "reason": "inactive"})
+            await websocket.close(code=4403)
+            return
         await websocket.send_json({"type": "ping"})
 
 
@@ -90,7 +126,7 @@ async def branch_stream(websocket: WebSocket, branch_id: uuid.UUID, topic: Topic
         realtime_manager.register(channel, websocket)
         registered = True
         await websocket.send_json({"type": "ready", "channel": channel})
-        keepalive = asyncio.create_task(_keepalive(websocket))
+        keepalive = asyncio.create_task(_keepalive(websocket, user.organization_id))
         await _receive_loop(websocket)
     except WebSocketDisconnect:
         pass

@@ -177,7 +177,7 @@ Ordering is a security property. A wrong password for a suspended business must 
 ### 5.5 Live connections (G3)
 
 - `authenticate_ws`: after `resolve_token`, run `enforce_access(get_entitlements(...), "GET")`. On refusal, close with `4403`.
-- `_keepalive`: every ping (`PING_INTERVAL_SECONDS`), re-read cached entitlements. If BLOCKED, send `{"type":"access.revoked","reason":...}` and close `4403`. This covers time-based expiry, which has no console event. It costs one Redis GET per socket per interval.
+- `_keepalive`: every ping (`PING_INTERVAL_SECONDS`), re-read cached entitlements. If BLOCKED, send `{"type":"access.revoked","reason":"inactive"}` (no dates: any role may hold the socket) and close `4403`. This covers time-based expiry, which has no console event. It costs one Redis GET per socket per interval.
 - The billing sweep, on any transition into BLOCKED, also calls `commit_and_notify(..., revoked=True)` so sockets close promptly rather than at the next ping.
 
 ### 5.6 Devices and offline leases (G4, G5)
@@ -314,7 +314,7 @@ Reversibility: steps 1–4 are two-way doors. Step 5 is reversible by flag until
 ## 10. Implementation slices (for Staff Engineer / EM)
 
 1. Backend core: migration, `_evaluate_subscription`, `Entitlements.block_reason/access_ends_at`, error codes, flag. Tests for the table in §5.3. **Done** (`tests/modules/test_subscription_lock.py`). The billing sweep and `apply_renewal` also read `grace_days` via `entitlements.grace_end`, so the gate and the sweep agree; expiry emails say "locked" when the flag is on.
-2. Backend gates: login, WS (connect + ping), `load_device`, lease cap, sweep `revoked=True` on lock. Tests in §9.
+2. Backend gates: login, WS (connect + ping), `load_device`, lease cap, sweep `revoked=True` on lock. Tests in §9. **Done** (`tests/modules/test_subscription_gates.py`). The device gate sits in `require_device` (roster, `/auth/device`, lease), so a locked business's device gets `organization_suspended` / `subscription_ended` before the lease checks. Role-tailored refusals (§5.4) apply at sign-in and mid-session; `PLATFORM_SUPPORT_CONTACT` is the owner's contact line. A failed ping-time check skips that round rather than ending the socket's checks.
 3. Backend console API: `set_subscription_term`, `open-ended`, schemas, audit/alerts, approvals wiring, `/extend` as a wrapper, stale-invoice voiding. Billing sweep and `apply_renewal` fixes for G9.
 4. Console UI: Access card, Set duration dialog, list filters, would-lock count.
 5. Clients: api-client `AccessBlockedError` + callback; lock screens in pos-app, admin-app, desktop-fashion (role-tailored text comes from the server).
