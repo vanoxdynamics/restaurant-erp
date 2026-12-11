@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +44,7 @@ class Subscription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         enum_check("subscriptions", "status", SubscriptionStatus),
         CheckConstraint("price_amount >= 0", name="ck_subscriptions_price_amount"),
         CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance"),
+        CheckConstraint("grace_days BETWEEN 0 AND 60", name="ck_subscriptions_grace_days"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -59,6 +60,8 @@ class Subscription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     current_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)  # NULL = no expiry
     trial_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     grace_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)  # overrides default grace
+    # Days of full access after the period ends, for this business. NULL: the platform default (SUBSCRIPTION_GRACE_DAYS).
+    grace_days: Mapped[Optional[int]] = mapped_column(SmallInteger, nullable=True)
     auto_renew: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     max_branches_override: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

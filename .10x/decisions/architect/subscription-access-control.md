@@ -113,8 +113,8 @@ No new tables. `Organization.status/suspended_at/suspension_reason` remain the m
 
 `Entitlements` gains:
 
-- `block_reason: Optional[str]`, one of `suspended | cancelled | no_subscription | subscription_expired | trial_expired | paused`.
-- `access_ends_at: Optional[datetime]`, the instant FULL access will end by itself (grace end for paid, `trial_ends_at` for trials). NULL means open-ended.
+- `block_reason: Optional[str]`, one of `suspended | organization_cancelled` (the operator's switch → code `organization_suspended`) or `no_subscription | subscription_expired | trial_expired | subscription_cancelled | paused` (→ code `subscription_ended`). It is also set while READ_ONLY with the flag off.
+- `access_ends_at: Optional[datetime]`, the instant FULL access ends (future) or ended (past): grace end for paid, `trial_ends_at` for trials, period end for cancel-at-period-end. NULL means open-ended, or unknown (paused/cancelled outright).
 
 `_evaluate_subscription(sub, now)`:
 
@@ -313,7 +313,7 @@ Reversibility: steps 1–4 are two-way doors. Step 5 is reversible by flag until
 
 ## 10. Implementation slices (for Staff Engineer / EM)
 
-1. Backend core: migration, `_evaluate_subscription`, `Entitlements.block_reason/access_ends_at`, error codes, flag. Tests for the table in §5.3.
+1. Backend core: migration, `_evaluate_subscription`, `Entitlements.block_reason/access_ends_at`, error codes, flag. Tests for the table in §5.3. **Done** (`tests/modules/test_subscription_lock.py`). The billing sweep and `apply_renewal` also read `grace_days` via `entitlements.grace_end`, so the gate and the sweep agree; expiry emails say "locked" when the flag is on.
 2. Backend gates: login, WS (connect + ping), `load_device`, lease cap, sweep `revoked=True` on lock. Tests in §9.
 3. Backend console API: `set_subscription_term`, `open-ended`, schemas, audit/alerts, approvals wiring, `/extend` as a wrapper, stale-invoice voiding. Billing sweep and `apply_renewal` fixes for G9.
 4. Console UI: Access card, Set duration dialog, list filters, would-lock count.

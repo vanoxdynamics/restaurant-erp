@@ -56,7 +56,10 @@ class Settings(BaseSettings):
     DB_SET_ROLE: str = ""
 
     # Subscriptions
-    SUBSCRIPTION_GRACE_DAYS: int = 7  # past-due subscribers keep full access this long
+    SUBSCRIPTION_GRACE_DAYS: int = 7  # past-due subscribers keep full access this long (a business may have its own)
+    # false: a lapsed, cancelled, paused or missing subscription is read-only (only an operator suspend blocks).
+    # true: it is blocked outright, like a suspension. Turn on once every legitimate business has an end date.
+    SUBSCRIPTION_HARD_LOCK: bool = False
     TRIAL_DAYS: int = 14
     ENTITLEMENT_CACHE_SECONDS: int = 60
     BILLING_INVOICE_LEAD_DAYS: int = 14  # renewal invoice is issued this many days before the period ends

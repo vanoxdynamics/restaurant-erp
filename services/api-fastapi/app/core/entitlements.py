@@ -3,8 +3,12 @@ What an organization is currently allowed to do, derived from its status, subscr
 
 Access levels:
     full       everything its modules allow
-    read_only  reads only (subscription expired, paused, cancelled or missing; fails closed)
-    blocked    nothing (the organization is suspended or cancelled by the operator)
+    read_only  reads only: the subscription ended (lapsed past grace, trial over, paused, cancelled or missing) and
+               SUBSCRIPTION_HARD_LOCK is off
+    blocked    nothing: the operator suspended or cancelled the organization, or the subscription ended and
+               SUBSCRIPTION_HARD_LOCK is on
+
+`block_reason` says why access is not full; `access_ends_at` is the instant full access ends (future) or ended (past).
 
 Results are cached in Redis for a short time and dropped explicitly (`invalidate_entitlements`) whenever
 an operator changes an organization, so a change takes effect on the next request.
@@ -34,6 +38,12 @@ LEGACY_PLAN_CODE = "legacy_all_modules"
 
 FULL, READ_ONLY, BLOCKED = "full", "read_only", "blocked"
 
+# Why access is not full. The first two are the operator's switch; the rest mean the subscription ended.
+SUSPENDED, ORGANIZATION_CANCELLED = "suspended", "organization_cancelled"
+NO_SUBSCRIPTION, SUBSCRIPTION_EXPIRED, TRIAL_EXPIRED = "no_subscription", "subscription_expired", "trial_expired"
+SUBSCRIPTION_CANCELLED, PAUSED = "subscription_cancelled", "paused"
+ORGANIZATION_REASONS = frozenset({SUSPENDED, ORGANIZATION_CANCELLED})
+
 
 def _cache_key(org_id: uuid.UUID) -> str:
     return f"entitlements:{org_id}"
@@ -58,6 +68,8 @@ class Entitlements:
     max_branches: Optional[int] = None
     max_staff: Optional[int] = None
     valid_until: Optional[datetime] = None  # next instant at which this result may change by itself
+    block_reason: Optional[str] = None  # why access is not full (see the reason constants); None while full
+    access_ends_at: Optional[datetime] = None  # when full access ends (future) or ended (past); None: open-ended/unknown
     category: str = "restaurant"  # business category (app.core.business)
     settings: Dict[str, bool] = field(default_factory=lambda: effective_settings(None))  # effective workflow settings
 
@@ -79,7 +91,7 @@ class Entitlements:
     def from_json(cls, raw: str) -> "Entitlements":
         data = json.loads(raw)
         data["modules"] = frozenset(data["modules"])
-        for k in ("current_period_end", "trial_ends_at", "grace_until", "valid_until"):
+        for k in ("current_period_end", "trial_ends_at", "grace_until", "valid_until", "access_ends_at"):
             if data.get(k):
                 data[k] = datetime.fromisoformat(data[k])
         return cls(**data)
@@ -90,43 +102,84 @@ def _earliest(*candidates: Optional[datetime]) -> Optional[datetime]:
     return min(future) if future else None
 
 
-def _evaluate_subscription(sub: Subscription, now: datetime) -> tuple[str, str, Optional[datetime], Optional[datetime]]:
-    """Return (access, effective_status, grace_until, next_change_at) for a subscription at `now`."""
-    status = sub.status
-    if status in (SubscriptionStatus.CANCELLED.value, SubscriptionStatus.EXPIRED.value, SubscriptionStatus.PAUSED.value):
-        return READ_ONLY, status, None, None
+@dataclass(frozen=True)
+class _SubscriptionState:
+    access: str
+    status: str  # effective status (past_due once the period has lapsed, expired once grace is over)
+    grace_until: Optional[datetime] = None  # set once the period has ended and a grace window applies
+    change_at: Optional[datetime] = None  # next instant this evaluation changes by itself
+    block_reason: Optional[str] = None
+    access_ends_at: Optional[datetime] = None
 
-    if status == SubscriptionStatus.TRIALING.value:
-        if sub.trial_ends_at is not None and now > sub.trial_ends_at:
-            return READ_ONLY, SubscriptionStatus.EXPIRED.value, None, None
-        return FULL, status, None, sub.trial_ends_at
+
+def _ended() -> str:
+    """Access once a subscription has ended: blocked outright under the hard lock, read-only otherwise."""
+    return BLOCKED if settings.SUBSCRIPTION_HARD_LOCK else READ_ONLY
+
+
+def grace_end(sub: Subscription, period_end: datetime) -> datetime:
+    """Last instant of full access after `period_end`: an explicit `grace_until`, else the business's or platform's days."""
+    if sub.grace_until is not None:
+        return sub.grace_until
+    days = sub.grace_days if sub.grace_days is not None else settings.SUBSCRIPTION_GRACE_DAYS
+    return period_end + timedelta(days=days)
+
+
+_INACTIVE_REASONS = {
+    SubscriptionStatus.CANCELLED.value: SUBSCRIPTION_CANCELLED,
+    SubscriptionStatus.EXPIRED.value: SUBSCRIPTION_EXPIRED,
+    SubscriptionStatus.PAUSED.value: PAUSED,
+}
+
+
+def _evaluate_subscription(sub: Subscription, now: datetime) -> _SubscriptionState:
+    """How much access a subscription gives at `now`. Time alone decides: no worker has to run for access to end."""
+    status = sub.status
+    if status in _INACTIVE_REASONS:
+        return _SubscriptionState(_ended(), status, block_reason=_INACTIVE_REASONS[status])
+
+    if status == SubscriptionStatus.TRIALING.value:  # a trial gets no grace: nothing was paid
+        ends = sub.trial_ends_at
+        if ends is not None and now > ends:
+            return _SubscriptionState(_ended(), SubscriptionStatus.EXPIRED.value, block_reason=TRIAL_EXPIRED,
+                                      access_ends_at=ends)
+        return _SubscriptionState(FULL, status, change_at=ends, access_ends_at=ends)
 
     # active / past_due: paid through current_period_end, then a grace window.
     end = sub.current_period_end
-    if end is None or now <= end:
-        return FULL, status, None, end
+    if end is None:  # open-ended (legacy)
+        return _SubscriptionState(FULL, status)
     if sub.cancel_at_period_end:  # the customer asked to leave: no grace once the paid period is over
-        return READ_ONLY, SubscriptionStatus.EXPIRED.value, None, None
-    grace_until = sub.grace_until or end + timedelta(days=settings.SUBSCRIPTION_GRACE_DAYS)
-    if now <= grace_until:
-        return FULL, SubscriptionStatus.PAST_DUE.value, grace_until, grace_until
-    return READ_ONLY, SubscriptionStatus.EXPIRED.value, grace_until, None
+        if now <= end:
+            return _SubscriptionState(FULL, status, change_at=end, access_ends_at=end)
+        return _SubscriptionState(_ended(), SubscriptionStatus.EXPIRED.value, block_reason=SUBSCRIPTION_EXPIRED,
+                                  access_ends_at=end)
+    grace = grace_end(sub, end)
+    if now <= end:
+        return _SubscriptionState(FULL, status, change_at=end, access_ends_at=grace)
+    if now <= grace:
+        return _SubscriptionState(FULL, SubscriptionStatus.PAST_DUE.value, grace_until=grace, change_at=grace,
+                                  access_ends_at=grace)
+    return _SubscriptionState(_ended(), SubscriptionStatus.EXPIRED.value, grace_until=grace,
+                              block_reason=SUBSCRIPTION_EXPIRED, access_ends_at=grace)
 
 
 async def compute_entitlements(db: AsyncSession, org_id: uuid.UUID) -> Entitlements:
     now = _now()
     org = await db.get(Organization, org_id)
     if org is None or org.status in (OrgStatus.SUSPENDED.value, OrgStatus.CANCELLED.value):
+        cancelled = org is not None and org.status == OrgStatus.CANCELLED.value
         return Entitlements(
             organization_id=str(org_id), org_status=org.status if org else OrgStatus.SUSPENDED.value,
-            access=BLOCKED, modules=frozenset(),
+            access=BLOCKED, modules=frozenset(), block_reason=ORGANIZATION_CANCELLED if cancelled else SUSPENDED,
         )
     business = {"category": org.category, "settings": effective_settings(org.category, org.settings)}
 
     sub = await db.scalar(select(Subscription).where(Subscription.organization_id == org_id))
-    if sub is None:  # no subscription on record: fail closed to core, read-only
+    if sub is None:  # no subscription on record: fail closed (core modules only, never full access)
         return Entitlements(
-            organization_id=str(org_id), org_status=org.status, access=READ_ONLY, modules=core_modules_for(org.category), **business,
+            organization_id=str(org_id), org_status=org.status, access=_ended(), modules=core_modules_for(org.category),
+            block_reason=NO_SUBSCRIPTION, **business,
         )
 
     plan = await db.get(Plan, sub.plan_id)
@@ -148,21 +201,23 @@ async def compute_entitlements(db: AsyncSession, org_id: uuid.UUID) -> Entitleme
     # modules of its own type, whatever its plan or overrides list.
     modules = resolve_dependencies(((frozenset(enabled) - killed) | core_modules_for(org.category)) & modules_for(org.category))
 
-    access, effective_status, grace_until, change_at = _evaluate_subscription(sub, now)
+    state = _evaluate_subscription(sub, now)
     return Entitlements(
         organization_id=str(org_id),
         org_status=org.status,
-        access=access,
+        access=state.access,
         modules=modules,
         plan_code=plan.code if plan else None,
-        subscription_status=effective_status,
+        subscription_status=state.status,
         billing_term=sub.billing_term,
         current_period_end=sub.current_period_end,
         trial_ends_at=sub.trial_ends_at,
-        grace_until=grace_until,
+        grace_until=state.grace_until,
         max_branches=sub.max_branches_override if sub.max_branches_override is not None else (plan.max_branches if plan else None),
         max_staff=sub.max_staff_override if sub.max_staff_override is not None else (plan.max_staff if plan else None),
-        valid_until=_earliest(change_at, *expiries),
+        valid_until=_earliest(state.change_at, *expiries),
+        block_reason=state.block_reason,
+        access_ends_at=state.access_ends_at,
         **business,
     )
 
@@ -205,9 +260,19 @@ async def invalidate_all_entitlements(redis_client: aioredis.Redis) -> None:
         await redis_client.delete(*keys)
 
 
+def blocked_error(ent: Entitlements) -> Forbidden:
+    """The refusal for a blocked organization: the operator's switch, or a subscription that has ended."""
+    if ent.block_reason is None or ent.block_reason in ORGANIZATION_REASONS:
+        return Forbidden("This organization is suspended", code="organization_suspended",
+                         details={"reason": ent.block_reason or SUSPENDED})
+    return Forbidden("The subscription has ended", code="subscription_ended",
+                     details={"reason": ent.block_reason,
+                              "ended_at": ent.access_ends_at.isoformat() if ent.access_ends_at else None})
+
+
 def enforce_access(ent: Entitlements, method: str) -> None:
     if ent.access == BLOCKED:
-        raise Forbidden("This organization is suspended", code="organization_suspended")
+        raise blocked_error(ent)
     if ent.access == READ_ONLY and method.upper() not in SAFE_METHODS:
         raise Forbidden("The subscription is not active; this account is read-only", code="subscription_inactive",
                         details={"subscription_status": ent.subscription_status})

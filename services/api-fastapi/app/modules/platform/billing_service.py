@@ -27,6 +27,7 @@ from app.core.billing_periods import add_term
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.enums import InvoiceKind, InvoiceStatus, OrgStatus, PaymentMethod, SubscriptionStatus
+from app.core.entitlements import grace_end
 from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.money import ZERO, q
 from app.models.invoicing import BillingNotification, Invoice, InvoicePayment
@@ -183,7 +184,7 @@ async def issue_renewal_invoice(db: AsyncSession, org: Organization, sub: Subscr
 def apply_renewal(org: Organization, sub: Subscription, invoice: Invoice, now: datetime) -> None:
     """A renewal invoice was settled: start the next period and apply any scheduled term change."""
     old_end = sub.current_period_end
-    continuous = old_end is None or now <= old_end + timedelta(days=settings.SUBSCRIPTION_GRACE_DAYS)
+    continuous = old_end is None or now <= grace_end(sub, old_end)
     if continuous:  # paid in time (or within grace): the new period follows the old one without a gap or an overlap
         start, end = invoice.period_start, invoice.period_end
     else:  # lapsed beyond grace: the customer does not get the time they were locked out for
@@ -279,6 +280,11 @@ def _days_left(until: datetime, now: datetime) -> int:
     return math.ceil((until - now).total_seconds() / 86400)
 
 
+def _while_ended() -> str:
+    """How an ended subscription's data is described to the customer."""
+    return " and kept until you renew" if settings.SUBSCRIPTION_HARD_LOCK else " and stays readable"
+
+
 def _sync_org(org: Organization, status: str) -> None:
     """Keep the organization's headline status in step; never touch suspended or cancelled organizations."""
     if org.status in (OrgStatus.SUSPENDED.value, OrgStatus.CANCELLED.value):
@@ -303,7 +309,7 @@ async def _process(db: AsyncSession, sub: Subscription, org: Organization, now: 
             _sync_org(org, sub.status)
             add_subscription_event(db, org.id, "trial_expired", None, {"trial_ended": ends.isoformat()})
             await queue_notification(db, org, "trial_expired", f"trial-expired:{sub.id}", "Your trial has ended",
-                                     f"Hello {org.name},\n\nYour trial ended on {ends:%d %b %Y}. Your data is safe and stays readable; "
+                                     f"Hello {org.name},\n\nYour trial ended on {ends:%d %b %Y}. Your data is safe{_while_ended()}; "
                                      "contact us to start your subscription.\n")
             summary["trials_expired"] += 1
             return True
@@ -324,15 +330,15 @@ async def _process(db: AsyncSession, sub: Subscription, org: Organization, now: 
             add_subscription_event(db, org.id, "cancelled", None, {"at_period_end": True})
             summary["cancelled"] += 1
             return True
-        grace_end = sub.grace_until or end + timedelta(days=settings.SUBSCRIPTION_GRACE_DAYS)
-        if now <= grace_end:
+        grace_ends = grace_end(sub, end)
+        if now <= grace_ends:
             if sub.status == SubscriptionStatus.ACTIVE.value:
                 sub.status, sub.version = SubscriptionStatus.PAST_DUE.value, sub.version + 1
                 _sync_org(org, sub.status)
-                add_subscription_event(db, org.id, "past_due", None, {"period_ended": end.isoformat(), "grace_until": grace_end.isoformat()})
+                add_subscription_event(db, org.id, "past_due", None, {"period_ended": end.isoformat(), "grace_until": grace_ends.isoformat()})
                 await queue_notification(
                     db, org, "payment_overdue", f"overdue:{sub.id}:{end:%Y%m%d}", "Your subscription payment is overdue",
-                    f"Hello {org.name},\n\nYour subscription period ended on {end:%d %b %Y}. Please pay by {grace_end:%d %b %Y} "
+                    f"Hello {org.name},\n\nYour subscription period ended on {end:%d %b %Y}. Please pay by {grace_ends:%d %b %Y} "
                     "to avoid losing the ability to make changes.\n")
                 summary["past_due"] += 1
                 changed = True
@@ -345,8 +351,9 @@ async def _process(db: AsyncSession, sub: Subscription, org: Organization, now: 
             _sync_org(org, sub.status)
             add_subscription_event(db, org.id, "expired", None, {"period_ended": end.isoformat()})
             await queue_notification(
-                db, org, "access_restricted", f"expired:{sub.id}:{end:%Y%m%d}", "Your account is now read-only",
-                f"Hello {org.name},\n\nBecause payment was not received, your account is read-only. Pay the open invoice to restore full access.\n")
+                db, org, "access_restricted", f"expired:{sub.id}:{end:%Y%m%d}", "Your account is now locked" if settings.SUBSCRIPTION_HARD_LOCK else "Your account is now read-only",
+                f"Hello {org.name},\n\nBecause payment was not received, your account is "
+                f"{'locked' if settings.SUBSCRIPTION_HARD_LOCK else 'read-only'}. Pay the open invoice to restore full access.\n")
             summary["expired"] += 1
             changed = True
         return changed
