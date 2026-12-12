@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { AccessBlockedError, ApiError, apiClient } from '@repo/api-client';
+import { StaffRole } from '@repo/shared-utils';
 import { rosterCacheKey, useDeviceStore } from './deviceStore';
 import { useSessionStore } from './sessionStore';
 import { storage } from './storage';
@@ -39,6 +40,13 @@ export const useLockStore = create<LockState>((set, get) => ({
       blocked: blocked && saysLess(error, blocked) ? blocked : error,
       hasSession: hasSession || !!session.user || session.signingIn,
     });
+    // The print station's device call often hears of the lock first, and only in general terms. An owner who is signed in is told
+    // why: one last question with their session, sent before it is dropped on the next line.
+    if (session.user?.role === StaffRole.OWNER && error.reason === 'inactive') {
+      apiClient.getMe().catch((answer: unknown) => {
+        if (answer instanceof AccessBlockedError && get().blocked && get().hasSession) set({ blocked: answer });
+      });
+    }
     session.lock();
     // The server no longer lists the staff of a locked business, so neither does the saved copy.
     if (device) void storage.remove(rosterCacheKey(device.branchId)).catch(() => undefined);
