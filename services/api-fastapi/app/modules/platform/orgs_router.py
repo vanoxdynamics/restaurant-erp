@@ -26,6 +26,7 @@ from app.modules.platform.deps import (
 )
 from app.schemas.common import Page
 from app.schemas.platform_orgs import (
+    AccessStateFilter,
     ActivateBody,
     ApprovalRead,
     ActivateResult,
@@ -200,11 +201,15 @@ async def list_organizations(
     plan_id: Optional[uuid.UUID] = None, term: Optional[BillingTerm] = None,
     subscription_status: Optional[str] = Query(None, max_length=20),
     expiring_within_days: Optional[int] = Query(None, ge=0, le=3650),
+    access_state: Optional[AccessStateFilter] = Query(
+        None, description="ending_soon: ends within 7 days; in_grace; locked: the subscription ended (read-only while the hard "
+                          "lock is off); no_end_date"),
     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db),
 ):
     items, total = await org_service.list_organizations(
         db, q_text=q, status=org_status, plan_id=plan_id, term=term.value if term else None, sub_status=subscription_status,
-        expiring_within_days=expiring_within_days, limit=limit, offset=offset, category=category.value if category else None)
+        expiring_within_days=expiring_within_days, limit=limit, offset=offset, category=category.value if category else None,
+        access_state=access_state)
     return Page(items=items, total=total, limit=limit, offset=offset)
 
 

@@ -15,7 +15,7 @@ from app.core.auth import token_claims
 from app.core.business import clean_overrides, effective_settings
 from app.core.billing_periods import EFFECTIVE_NEXT_RENEWAL, EFFECTIVE_NOW, ChangePreview, add_term, compute_change
 from app.core.config import settings
-from app.core.entitlements import compute_entitlements, grace_end
+from app.core.entitlements import ORGANIZATION_REASONS, compute_entitlements, evaluate_access, grace_end, in_access_state
 from app.core.enums import BillingTerm, InvoiceKind, InvoiceStatus, OrgStatus, Role, SubscriptionStatus
 from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.modules import MODULES, ModuleKey, core_modules_for, modules_for
@@ -198,7 +198,7 @@ async def create_organization(db: AsyncSession, redis_client: aioredis.Redis, ac
 async def list_organizations(
     db: AsyncSession, *, q_text: Optional[str], status: Optional[str], plan_id: Optional[uuid.UUID],
     term: Optional[str], sub_status: Optional[str], expiring_within_days: Optional[int], limit: int, offset: int,
-    category: Optional[str] = None,
+    category: Optional[str] = None, access_state: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], int]:
     stmt = (
         select(Organization, Subscription, Plan.code)
@@ -223,12 +223,22 @@ async def list_organizations(
     if expiring_within_days is not None:
         stmt = stmt.where(and_(Subscription.current_period_end.is_not(None),
                                Subscription.current_period_end <= _now() + timedelta(days=expiring_within_days)))
-    total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = (await db.execute(stmt.order_by(Organization.created_at.desc()).limit(limit).offset(offset))).all()
+    now = _now()
+    stmt = stmt.order_by(Organization.created_at.desc(), Organization.id)
+    if access_state:
+        # Asks the access rule itself about every candidate instead of restating it in SQL, so this list can never disagree
+        # with what the gate does. It reads all matching businesses: fine for thousands of them.
+        matching = [r for r in (await db.execute(stmt)).all() if in_access_state(access_state, evaluate_access(r[0].status, r[1], now), now)]
+        total, rows = len(matching), matching[offset:offset + limit]
+    else:
+        total = await db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+        rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
+    states = {o.id: evaluate_access(o.status, s, now) for o, s, _ in rows}
     items = [
         {"id": o.id, "name": o.name, "slug": o.slug, "status": o.status, "category": o.category, "billing_email": o.billing_email,
          "created_at": o.created_at, "plan_code": code, "billing_term": s.billing_term if s else None,
-         "subscription_status": s.status if s else None, "current_period_end": s.current_period_end if s else None}
+         "subscription_status": s.status if s else None, "current_period_end": s.current_period_end if s else None,
+         "access": states[o.id].access, "access_ends_at": states[o.id].access_ends_at, "block_reason": states[o.id].block_reason}
         for o, s, code in rows
     ]
     return items, int(total)
@@ -280,7 +290,10 @@ async def organization_detail(db: AsyncSession, org_id: uuid.UUID) -> Dict[str, 
     events = (await db.scalars(
         select(SubscriptionEvent).where(SubscriptionEvent.organization_id == org_id)
         .order_by(SubscriptionEvent.created_at.desc()).limit(20))).all()
-    sub_view = None
+    sub_view = when_enabled = None
+    if ent.block_reason in ORGANIZATION_REASONS:  # switched off: what switching it back on would give
+        state = evaluate_access(OrgStatus.ACTIVE.value, sub, _now())
+        when_enabled = {"access": state.access, "access_ends_at": state.access_ends_at, "block_reason": state.block_reason}
     if sub:
         sub_view = {c.name: getattr(sub, c.name) for c in Subscription.__table__.columns if c.name != "organization_id"}
         sub_view.update(plan_code=plan.code if plan else None, effective_status=ent.subscription_status)
@@ -290,6 +303,7 @@ async def organization_detail(db: AsyncSession, org_id: uuid.UUID) -> Dict[str, 
         "settings": effective_settings(org.category, org.settings), "settings_overrides": clean_overrides(org.settings),
         "suspension_reason": org.suspension_reason, "created_at": org.created_at, "subscription": sub_view,
         "access": ent.access, "access_ends_at": ent.access_ends_at, "block_reason": ent.block_reason,
+        "when_enabled": when_enabled, "default_grace_days": settings.SUBSCRIPTION_GRACE_DAYS,
         "modules": await module_states(db, org_id, ent),
         "branches": await db.scalar(select(func.count()).select_from(Branch).where(Branch.organization_id == org_id)) or 0,
         "active_staff": await db.scalar(select(func.count()).select_from(StaffUser).where(
