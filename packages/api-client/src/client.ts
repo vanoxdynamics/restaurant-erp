@@ -89,6 +89,36 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The 403 codes that mean the whole business is locked: the operator suspended or cancelled it, or its subscription ran out.
+ * `subscription_inactive` is not one of them: that business is read-only, and its staff keep working with what they can see.
+ */
+export type AccessBlockedCode = 'organization_suspended' | 'subscription_ended';
+const ACCESS_BLOCKED_CODES = new Set<string>(['organization_suspended', 'subscription_ended']);
+
+const textOrUndefined = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined);
+
+/**
+ * The business is locked. `message` is the server's own wording for whoever asked: the owner is told why, since when and whom
+ * to call; everyone else only that the account is inactive. Show it as it is instead of composing text from the dates.
+ */
+export class AccessBlockedError extends ApiError {
+  /** `inactive` for everyone but the owner. */
+  readonly reason: string;
+  /** ISO time the subscription ended (owner only). */
+  readonly endedAt?: string;
+  /** Phone or email of the platform's support (owner only, when one is configured). */
+  readonly supportContact?: string;
+
+  constructor(code: AccessBlockedCode, message: string, details: Record<string, unknown> = {}) {
+    super(403, code, message, details);
+    this.name = 'AccessBlockedError';
+    this.reason = textOrUndefined(details.reason) ?? 'inactive';
+    this.endedAt = textOrUndefined(details.ended_at);
+    this.supportContact = textOrUndefined(details.support_contact);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Conversions
 // ---------------------------------------------------------------------------
@@ -589,6 +619,11 @@ export interface ApiClientOptions {
   baseUrl?: string;
   token?: string;
   onUnauthorized?: () => void;
+  /**
+   * The server refused because the business is locked: at sign-in, on any request, or on a device call. It can fire several times
+   * in a row (requests already on their way), so the handler must not mind being called again.
+   */
+  onAccessBlocked?: (error: AccessBlockedError) => void;
 }
 
 /** How long any API call may take before it is abandoned (see `request`). */
@@ -643,21 +678,29 @@ export class RestaurantApiClient {
   private baseUrl: string;
   private token?: string;
   private onUnauthorized?: () => void;
+  private onAccessBlocked?: (error: AccessBlockedError) => void;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? 'http://localhost:8000').replace(/\/$/, '');
     this.token = options.token;
     this.onUnauthorized = options.onUnauthorized;
+    this.onAccessBlocked = options.onAccessBlocked;
   }
 
   configure(options: ApiClientOptions) {
     if (options.baseUrl) this.baseUrl = options.baseUrl.replace(/\/$/, '');
     if ('token' in options) this.token = options.token;
     if (options.onUnauthorized) this.onUnauthorized = options.onUnauthorized;
+    if (options.onAccessBlocked) this.onAccessBlocked = options.onAccessBlocked;
   }
 
   setToken(token?: string) {
     this.token = token;
+  }
+
+  /** Tells the app its business is locked. Requests do this themselves; the realtime client calls it for a revoked stream. */
+  reportAccessBlocked(error: AccessBlockedError) {
+    this.onAccessBlocked?.(error);
   }
 
   /** Public so each shop module's own client file (apparel.ts, hardware.ts) can call its endpoints. */
@@ -681,9 +724,10 @@ export class RestaurantApiClient {
       .join('&');
     const url = `${this.baseUrl}/api/v1${path}${query ? `?${query}` : ''}`;
 
+    const sentToken = options.anonymous ? undefined : this.token;
     const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-    if (this.token && !options.anonymous) headers.Authorization = `Bearer ${this.token}`;
+    if (sentToken) headers.Authorization = `Bearer ${sentToken}`;
     if (options.idempotent) {
       headers['X-Idempotency-Key'] = typeof options.idempotent === 'string' ? options.idempotent : newIdempotencyKey();
     }
@@ -732,6 +776,13 @@ export class RestaurantApiClient {
         err?.message ??
         (Array.isArray(data?.detail) ? data.detail.map((d: Raw) => String(d.msg ?? '').replace(/^Value error, /, '')).join('; ') : undefined) ??
         `Request failed (${response.status})`;
+      if (response.status === 403 && ACCESS_BLOCKED_CODES.has(err?.code)) {
+        const blocked = new AccessBlockedError(err.code, message, err.details ?? {});
+        // Unlike a 401 this also counts at sign-in and on device calls, which carry no session. The one answer to ignore is a
+        // late one for a session that is already gone: it must not lock an app that has since signed in again.
+        if (!sentToken || sentToken === this.token) this.reportAccessBlocked(blocked);
+        throw blocked;
+      }
       throw new ApiError(response.status, err?.code ?? 'request_failed', message, err?.details ?? {});
     }
     return data as T;

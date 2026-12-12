@@ -10,7 +10,7 @@ import {
   Inter_600SemiBold,
   Inter_700Bold,
 } from '@expo-google-fonts/inter';
-import { colors } from '@repo/shared-ui';
+import { AccessLockScreen, colors } from '@repo/shared-ui';
 import { StaffRole } from '@repo/shared-utils';
 import { DeviceSetupScreen } from './screens/DeviceSetupScreen';
 import { SignInScreen } from './screens/SignInScreen';
@@ -32,6 +32,7 @@ import { usePrinterSettings } from './stores/printerStore';
 import { useDeviceStore } from './stores/deviceStore';
 import { IDLE_LOCK_MS, useSessionStore } from './stores/sessionStore';
 import { useCartStore } from './stores/cartStore';
+import { useLockStore } from './stores/lockStore';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5000, retry: 1 } },
@@ -114,12 +115,29 @@ function RestaurantMain(): React.JSX.Element {
   );
 }
 
+/** The business is locked: this replaces every screen, the device setup and sign-in included. */
+function LockedScreen(): React.JSX.Element | null {
+  const { blocked, hasSession, checking, note, tryAgain, dismiss } = useLockStore();
+  if (!blocked) return null;
+  return (
+    <AccessLockScreen
+      message={blocked.message}
+      supportContact={blocked.supportContact}
+      note={note}
+      checking={checking}
+      onTryAgain={() => void tryAgain()}
+      onSignOut={hasSession ? dismiss : undefined}
+    />
+  );
+}
+
 export default function App(): React.JSX.Element {
   const [fontsLoaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   const deviceStatus = useDeviceStore((s) => s.status);
   const loadDevice = useDeviceStore((s) => s.load);
   const user = useSessionStore((s) => s.user);
   const touch = useSessionStore((s) => s.touch);
+  const locked = useLockStore((s) => !!s.blocked);
 
   useEffect(() => {
     void loadDevice();
@@ -160,10 +178,10 @@ export default function App(): React.JSX.Element {
         }}
       >
         <StatusBar style="dark" />
-        {deviceStatus === 'unregistered' ? <DeviceSetupScreen /> : user ? <Main /> : <SignInScreen />}
+        {locked ? <LockedScreen /> : deviceStatus === 'unregistered' ? <DeviceSetupScreen /> : user ? <Main /> : <SignInScreen />}
         {paymentKind() === 'simulator' ? <SimulatorSheet /> : null}
-        {/* The counter prints waiters' KOTs on its own credential, signed in or locked. */}
-        {deviceStatus === 'registered' ? <PrintStation /> : null}
+        {/* The counter prints waiters' KOTs on its own credential, whether or not anyone is signed in; a locked business's is refused. */}
+        {deviceStatus === 'registered' && !locked ? <PrintStation /> : null}
       </SafeAreaView>
     </QueryClientProvider>
     </SafeAreaProvider>

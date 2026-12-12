@@ -6,6 +6,8 @@ export const IDLE_LOCK_MS = 2 * 60 * 1000;
 
 interface SessionState {
   user: StaffUser | null;
+  /** A PIN is being checked. */
+  signingIn: boolean;
   lastActivity: number;
   signIn: (branchId: string, pin: string, deviceId: string, staffId: string) => Promise<void>;
   lock: () => void;
@@ -18,11 +20,17 @@ interface SessionState {
  */
 export const useSessionStore = create<SessionState>((set) => ({
   user: null,
+  signingIn: false,
   lastActivity: Date.now(),
 
   signIn: async (branchId, pin, deviceId, staffId) => {
-    const session = await apiClient.pinLogin(branchId, pin, deviceId, staffId);
-    set({ user: session.user, lastActivity: Date.now() });
+    set({ signingIn: true });
+    try {
+      const session = await apiClient.pinLogin(branchId, pin, deviceId, staffId);
+      set({ user: session.user, lastActivity: Date.now() });
+    } finally {
+      set({ signingIn: false });
+    }
   },
 
   lock: () => {

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { ApiError, apiClient, BranchSummary, StaffUser } from '@repo/api-client';
+import { AccessBlockedError, ApiError, apiClient, BranchSummary, StaffUser } from '@repo/api-client';
 import { StaffRole } from '@repo/shared-utils';
 
 const SESSION_KEY = 'restaurant_admin_session';
@@ -45,9 +45,17 @@ interface AuthState {
   activeBranchId: string;
   activeBranchName: string;
   branches: BranchSummary[];
+  /** The business is locked: the lock screen replaces the app. Always together with `signed_out`, so nothing is left running. */
+  blocked: AccessBlockedError | null;
+  /** Who was signed in when the business locked, to fill in the sign-in form when they try again. */
+  blockedUsername: string;
   restore: () => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** The server refused because the business is locked: drop the session and show why. */
+  block: (error: AccessBlockedError) => Promise<void>;
+  /** Leave the lock screen for the sign-in form: signing in is what checks again, as the session is gone. */
+  dismissBlocked: () => void;
   switchBranch: (branchId: string, branchName: string) => Promise<void>;
   /** Renames a branch on the server and everywhere it shows in the app (the header, the branch list, the saved session). */
   renameBranch: (branchId: string, name: string) => Promise<void>;
@@ -61,12 +69,23 @@ async function pickBranches(user: StaffUser): Promise<{ branches: BranchSummary[
   return { branches, branch };
 }
 
+const NO_SESSION = {
+  status: 'signed_out' as const,
+  currentUser: null,
+  activeBranchId: '',
+  activeBranchName: '',
+  branches: [],
+  blockedUsername: '',
+};
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   status: 'restoring',
   currentUser: null,
   activeBranchId: '',
   activeBranchName: '',
   branches: [],
+  blocked: null,
+  blockedUsername: '',
 
   restore: async () => {
     const saved = await storage.get();
@@ -76,6 +95,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return;
     }
     apiClient.setToken(saved.token);
+    set({ blockedUsername: saved.user.username });
     try {
       const user = await apiClient.getMe();
       const { branches } = await pickBranches(user);
@@ -128,14 +148,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       branches,
       activeBranchId: branch.id,
       activeBranchName: branch.name,
+      blocked: null,
+      blockedUsername: '',
     });
   },
 
   logout: async () => {
     apiClient.setToken(undefined);
     await storage.clear();
-    set({ status: 'signed_out', currentUser: null, activeBranchId: '', activeBranchName: '', branches: [] });
+    set(NO_SESSION);
   },
+
+  block: async (error) => {
+    const { currentUser, blockedUsername } = get();
+    apiClient.setToken(undefined);
+    set({ ...NO_SESSION, blocked: error, blockedUsername: currentUser?.username ?? blockedUsername });
+    // A copy that cannot be removed is refused by the server at the next launch anyway.
+    await storage.clear().catch(() => undefined);
+  },
+
+  dismissBlocked: () => set({ blocked: null }),
 
   switchBranch: async (branchId, branchName) => {
     const saved = await storage.get();
@@ -158,5 +190,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 }));
 
-// A rejected token (expired or revoked) anywhere in the app signs the user out.
-apiClient.configure({ onUnauthorized: () => void useAuthStore.getState().logout() });
+// A rejected token (expired or revoked) anywhere in the app signs the user out; a locked business also shows the lock screen.
+apiClient.configure({
+  onUnauthorized: () => void useAuthStore.getState().logout(),
+  onAccessBlocked: (error) => void useAuthStore.getState().block(error),
+});

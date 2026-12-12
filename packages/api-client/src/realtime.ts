@@ -1,6 +1,13 @@
 import { WS_CHANNELS } from '@repo/shared-utils';
+import { AccessBlockedError, apiClient, RestaurantApiClient } from './client';
 
 export type RealtimeEventHandler = (event: any) => void;
+
+/** The server closes a stream with this when its business is locked, but also when the person may not use that branch or topic. */
+const CLOSE_FORBIDDEN = 4403;
+
+/** The server's wording for everyone but the owner, for a revoked stream whose reason could not be asked over REST. */
+const INACTIVE_MESSAGE = "This business's account is inactive. Please contact the owner.";
 
 export class RealtimeChannelClient {
   private wsUrl: string;
@@ -8,7 +15,10 @@ export class RealtimeChannelClient {
   private listeners: Map<string, Set<RealtimeEventHandler>> = new Map();
   private reconnectTimers: Map<string, any> = new Map();
 
-  constructor(wsBaseUrl: string = 'ws://localhost:8000') {
+  constructor(
+    wsBaseUrl: string = 'ws://localhost:8000',
+    private api: Pick<RestaurantApiClient, 'getMe' | 'reportAccessBlocked'> = apiClient,
+  ) {
     this.wsUrl = wsBaseUrl;
   }
 
@@ -37,18 +47,27 @@ export class RealtimeChannelClient {
     try {
       const url = `${this.wsUrl}/ws/channels/${encodeURIComponent(channelId)}`;
       const ws = new WebSocket(url);
+      let revoked = false;
 
       ws.onmessage = (event) => {
+        let data: any;
         try {
-          const data = JSON.parse(event.data);
-          this.emit(channelId, data);
+          data = JSON.parse(event.data);
         } catch {
-          this.emit(channelId, event.data);
+          data = event.data;
         }
+        if (data?.type === 'access.revoked' && !revoked) {
+          revoked = true;
+          void this.confirmLock(true);
+        }
+        this.emit(channelId, data);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         this.sockets.delete(channelId);
+        // A refused stream would only be refused again: no reconnect. Subscribing again (after signing in) opens a new one.
+        if (revoked) return;
+        if (event?.code === CLOSE_FORBIDDEN) return void this.confirmLock(false);
         this.scheduleReconnect(channelId);
       };
 
@@ -60,6 +79,22 @@ export class RealtimeChannelClient {
       this.sockets.set(channelId, ws);
     } catch {
       this.scheduleReconnect(channelId);
+    }
+  }
+
+  /**
+   * A stream was refused. Ask over REST, which raises the lock itself with the wording meant for this person. Close code 4403
+   * alone may only mean "not your branch or topic", so without a lock answer nothing happens; after `access.revoked` the lock is
+   * certain, and is reported even when REST cannot say more (offline, or the session was revoked with it).
+   */
+  private async confirmLock(certain: boolean): Promise<void> {
+    try {
+      await this.api.getMe();
+    } catch (error) {
+      if (error instanceof AccessBlockedError) return;
+    }
+    if (certain) {
+      this.api.reportAccessBlocked(new AccessBlockedError('organization_suspended', INACTIVE_MESSAGE, { reason: 'inactive' }));
     }
   }
 
