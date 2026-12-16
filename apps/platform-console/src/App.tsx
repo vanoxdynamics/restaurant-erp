@@ -12,7 +12,11 @@ import { SecurityPage } from './pages/Security';
 import { SubscriberDetailPage } from './pages/SubscriberDetail';
 import { SubscribersPage } from './pages/Subscribers';
 import { TeamPage } from './pages/Team';
+import { Icon } from './icons';
 import { Loading } from './ui';
+
+const initials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
 
 function Layout() {
   const admin = useAdmin()!;
@@ -22,22 +26,33 @@ function Layout() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">Platform Console<small>Vanox ERP</small></div>
+        <div className="brand">
+          <span className="brand-mark"><Icon.logo /></span>
+          <span>Platform Console<small>Vanox ERP</small></span>
+        </div>
         <nav className="nav" aria-label="Main">
-          <NavLink to="/" end>Dashboard</NavLink>
-          <NavLink to="/subscribers">Subscribers</NavLink>
-          <NavLink to="/billing">Billing</NavLink>
-          <NavLink to="/plans">Plans</NavLink>
-          <NavLink to="/modules">Modules</NavLink>
+          <NavLink to="/" end><Icon.dashboard />Dashboard</NavLink>
+          <NavLink to="/subscribers"><Icon.subscribers />Subscribers</NavLink>
+          <NavLink to="/billing"><Icon.billing />Billing</NavLink>
+          <NavLink to="/plans"><Icon.plans />Plans</NavLink>
+          <NavLink to="/modules"><Icon.modules />Modules</NavLink>
           <h3 className="group">Security</h3>
-          {can.readAudit && <NavLink to="/security">Approvals & alerts{badge > 0 && <span className="badge bad" style={{ marginLeft: 6 }}>{badge}</span>}</NavLink>}
-          {can.readAudit && <NavLink to="/audit">Audit log</NavLink>}
-          <NavLink to="/team">{can.superAdmin ? 'Team & sessions' : 'My sessions'}</NavLink>
+          {can.readAudit && (
+            <NavLink to="/security">
+              <Icon.shield />Approvals & alerts
+              {badge > 0 && <span className="count" aria-label={`${badge} need attention`}>{badge}</span>}
+            </NavLink>
+          )}
+          {can.readAudit && <NavLink to="/audit"><Icon.audit />Audit log</NavLink>}
+          <NavLink to="/team"><Icon.team />{can.superAdmin ? 'Team & sessions' : 'My sessions'}</NavLink>
         </nav>
         <div className="me">
-          <div><strong>{admin.full_name}</strong></div>
-          <div className="muted">{label(admin.role)}</div>
-          <button className="btn small" style={{ marginTop: 8 }} onClick={() => void auth.logout()}>Sign out</button>
+          <span className="avatar" aria-hidden="true">{initials(admin.full_name)}</span>
+          <div className="who">
+            <strong>{admin.full_name}</strong>
+            <span>{label(admin.role)}</span>
+          </div>
+          <button className="icon-btn" title="Sign out" aria-label="Sign out" onClick={() => void auth.logout()}><Icon.signOut /></button>
         </div>
       </aside>
       <main className="main"><Outlet /></main>

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { ApiError, apiClient, BranchSummary, StaffUser } from '@repo/api-client';
+import { ApiError, apiClient, AuthSession, BranchSummary, StaffUser } from '@repo/api-client';
 import { StaffRole } from '@repo/shared-utils';
 
 const SESSION_KEY = 'restaurant_admin_session';
@@ -37,7 +37,8 @@ const storage = {
   },
 };
 
-type AuthStatus = 'restoring' | 'signed_out' | 'signed_in';
+// 'password_change': signed in with a temporary password, held on the choose-a-password screen.
+type AuthStatus = 'restoring' | 'signed_out' | 'password_change' | 'signed_in';
 
 interface AuthState {
   status: AuthStatus;
@@ -47,6 +48,8 @@ interface AuthState {
   branches: BranchSummary[];
   restore: () => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
+  /** Replace the temporary password and finish signing in. */
+  changePassword: (newPassword: string) => Promise<void>;
   logout: () => Promise<void>;
   switchBranch: (branchId: string, branchName: string) => Promise<void>;
   /** Renames a branch on the server and everywhere it shows in the app (the header, the branch list, the saved session). */
@@ -59,6 +62,32 @@ async function pickBranches(user: StaffUser): Promise<{ branches: BranchSummary[
   const branches = (await apiClient.getBranches()).filter((b) => b.is_active);
   const branch = branches.find((b) => b.id === user.branch_id) ?? branches[0];
   return { branches, branch };
+}
+
+// The password the person just signed in with while it is still temporary; kept only in memory, only until it is replaced.
+let temporaryPassword = '';
+
+/** Load the person's branches, save the session and show the app. */
+async function finishSignIn(session: AuthSession): Promise<void> {
+  const { branches, branch } = await pickBranches(session.user);
+  if (!branch) {
+    apiClient.setToken(undefined);
+    throw new ApiError(403, 'no_branch', 'Your account is not linked to an active branch.');
+  }
+  await storage.set({
+    token: session.access_token,
+    expiresAt: session.expires_at,
+    user: session.user,
+    branchId: branch.id,
+    branchName: branch.name,
+  });
+  useAuthStore.setState({
+    status: 'signed_in',
+    currentUser: session.user,
+    branches,
+    activeBranchId: branch.id,
+    activeBranchName: branch.name,
+  });
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -110,28 +139,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       apiClient.setToken(undefined);
       throw new ApiError(403, 'forbidden', 'This app is for owners and managers.');
     }
-    const { branches, branch } = await pickBranches(session.user);
-    if (!branch) {
-      apiClient.setToken(undefined);
-      throw new ApiError(403, 'no_branch', 'Your account is not linked to an active branch.');
+    if (session.user.must_change_password) {
+      // A temporary password: nothing is saved and no data is loaded until the person has chosen their own.
+      temporaryPassword = password;
+      set({ status: 'password_change', currentUser: session.user });
+      return;
     }
-    await storage.set({
-      token: session.access_token,
-      expiresAt: session.expires_at,
-      user: session.user,
-      branchId: branch.id,
-      branchName: branch.name,
-    });
-    set({
-      status: 'signed_in',
-      currentUser: session.user,
-      branches,
-      activeBranchId: branch.id,
-      activeBranchName: branch.name,
-    });
+    await finishSignIn(session);
+  },
+
+  changePassword: async (newPassword) => {
+    const session = await apiClient.changePassword(temporaryPassword, newPassword);
+    temporaryPassword = '';
+    await finishSignIn(session);
   },
 
   logout: async () => {
+    temporaryPassword = '';
     apiClient.setToken(undefined);
     await storage.clear();
     set({ status: 'signed_out', currentUser: null, activeBranchId: '', activeBranchName: '', branches: [] });

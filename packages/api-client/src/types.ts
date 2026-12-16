@@ -249,6 +249,8 @@ export interface StaffUser {
   is_active: boolean;
   phone?: string;
   last_login?: string;
+  /** The password was set by someone else: the person must choose their own before the API gives them anything else. */
+  must_change_password?: boolean;
 }
 
 /** One person on the pre-login 'who is working' screen: no PIN, username or contact details. */
@@ -263,6 +265,13 @@ export interface RosterEntry {
 }
 
 /** A one-time code a manager shows so a new tablet can be linked to the branch. */
+/** A temporary password an owner or manager gave someone who forgot theirs. Shown once; it must be replaced at sign-in. */
+export interface TemporaryPassword {
+  staff_id: string;
+  username: string;
+  temporary_password: string;
+}
+
 export interface DeviceSetupCode {
   code: string;
   branch_id: string;

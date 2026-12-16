@@ -6,37 +6,79 @@ from sqlalchemy import select
 from app.core.security import decode_access_token
 from app.models import AuditLog, StaffUser
 from tests import factories
-from tests.factories import auth_headers
+from tests.factories import auth_headers, device_headers
 from tests.flows import API, bill, create_order, fire, line, open_shift, pay
 
 
+PIN = f"{API}/staff/auth/pin"
+
+
 async def test_pin_login_success_and_claims(client, branch, waiter):
-    r = await client.post(f"{API}/staff/auth/pin", json={"pin": "9004", "branch_id": str(branch.id)})
+    r = await client.post(PIN, json={"pin": "9004", "staff_id": str(waiter.id)}, headers=device_headers(branch))
     assert r.status_code == 200, r.text
     body = r.json()
     claims = decode_access_token(body["access_token"])
     assert body["role"] == "waiter" and claims["amr"] == "pin" and claims["branch_id"] == str(branch.id)
 
 
+async def test_pin_login_needs_a_linked_device(client, db, branch, other_branch, manager, waiter):
+    body = {"pin": "9004", "staff_id": str(waiter.id), "branch_id": str(branch.id)}
+    none = await client.post(PIN, json=body)
+    assert none.status_code == 401 and none.json()["error"]["code"] == "device_not_linked"
+    forged = await client.post(PIN, json=body, headers={"X-Device-Token": auth_headers(waiter)["Authorization"][7:]})
+    assert forged.status_code == 401  # a staff session is not a device token
+
+    # A tablet of another branch cannot sign anyone in here, whatever branch the body names.
+    elsewhere = await client.post(PIN, json=body, headers=device_headers(other_branch, "pos-other"))
+    assert elsewhere.status_code == 401
+    assert (await client.post(PIN, json={"pin": "9004", "staff_id": str(waiter.id)},
+                              headers=device_headers(other_branch, "pos-other"))).status_code == 401
+
+    # A revoked tablet is cut off.
+    token = await _link_device(client, manager, branch, device_id="pos-lost")
+    device = (await client.get(f"{API}/staff/devices", headers=auth_headers(manager))).json()[0]
+    assert (await client.post(f"{API}/staff/devices/{device['id']}/revoke", headers=auth_headers(manager))).status_code == 200
+    revoked = await client.post(PIN, json=body, headers={"X-Device-Token": token})
+    assert revoked.status_code == 401 and revoked.json()["error"]["code"] == "device_revoked"
+
+
+async def test_pin_login_needs_the_person(client, branch, waiter):
+    r = await client.post(PIN, json={"pin": "9004"}, headers=device_headers(branch))
+    assert r.status_code == 422  # the old 'PIN alone picks the person' sign-in is gone
+
+
 async def test_pin_login_failures(client, db, branch, other_branch, waiter):
-    bad = await client.post(f"{API}/staff/auth/pin", json={"pin": "0000", "branch_id": str(branch.id)})
+    headers = device_headers(branch)
+    bad = await client.post(PIN, json={"pin": "0000", "staff_id": str(waiter.id)}, headers=headers)
     assert bad.status_code == 401
-    wrong_branch = await client.post(f"{API}/staff/auth/pin", json={"pin": "9004", "branch_id": str(other_branch.id)})
-    assert wrong_branch.status_code == 401
     inactive = await factories.make_staff(db, branch, pin="7777", is_active=False)
-    assert inactive
-    r = await client.post(f"{API}/staff/auth/pin", json={"pin": "7777", "branch_id": str(branch.id)})
+    r = await client.post(PIN, json={"pin": "7777", "staff_id": str(inactive.id)}, headers=headers)
     assert r.status_code == 401
 
 
 async def test_pin_login_lockout_and_audit(client, db, branch, waiter):
-    body = {"pin": "0000", "branch_id": str(branch.id), "device_id": "tablet-1"}
+    body = {"pin": "0000", "staff_id": str(waiter.id)}
+    headers = device_headers(branch)
     for _ in range(5):
-        assert (await client.post(f"{API}/staff/auth/pin", json=body)).status_code == 401
-    r = await client.post(f"{API}/staff/auth/pin", json={**body, "pin": "9004"})
+        assert (await client.post(PIN, json=body, headers=headers)).status_code == 401
+    r = await client.post(PIN, json={**body, "pin": "9004"}, headers=headers)
     assert r.status_code == 429
     assert "retry-after" in r.headers
     assert await db.scalar(select(AuditLog).where(AuditLog.action_type == "login_lockout"))
+
+
+async def test_one_tablet_cannot_sweep_everyones_pins(client, db, branch, waiter, kitchen, cashier):
+    """Wrong guesses spread across people still lock the tablet making them."""
+    headers = device_headers(branch, "pos-sweeper")
+    people = [waiter, kitchen, cashier]
+    for attempt in range(5):
+        r = await client.post(PIN, json={"pin": "1111", "staff_id": str(people[attempt % 3].id)}, headers=headers)
+        assert r.status_code == 401
+    locked = await client.post(PIN, json={"pin": "9005", "staff_id": str(kitchen.id)}, headers=headers)
+    assert locked.status_code == 429
+    other_tablet = await client.post(PIN, json={"pin": "9005", "staff_id": str(kitchen.id)},
+                                     headers=device_headers(branch, "pos-honest"))
+    assert other_tablet.status_code == 200
 
 
 async def test_password_login(client, manager):
@@ -243,40 +285,33 @@ async def test_device_token_is_not_a_user_session(client, branch, manager):
 
 
 async def test_pin_login_for_a_chosen_person(client, db, branch, other_branch, waiter, kitchen):
-    ok = await client.post(f"{API}/staff/auth/pin",
-                           json={"pin": "9004", "branch_id": str(branch.id), "staff_id": str(waiter.id)})
+    headers = device_headers(branch)
+    ok = await client.post(PIN, json={"pin": "9004", "staff_id": str(waiter.id)}, headers=headers)
     assert ok.status_code == 200 and ok.json()["user_id"] == str(waiter.id)
 
     # Someone else's PIN does not work for this person, even though that PIN is valid in the branch.
-    wrong = await client.post(f"{API}/staff/auth/pin",
-                              json={"pin": "9005", "branch_id": str(branch.id), "staff_id": str(waiter.id)})
+    wrong = await client.post(PIN, json={"pin": "9005", "staff_id": str(waiter.id)}, headers=headers)
     assert wrong.status_code == 401
 
-    # A person from another branch, or an inactive one, cannot sign in here.
+    # A person from another branch cannot sign in here.
     elsewhere = await factories.make_staff(db, other_branch, role="waiter", pin="4444")
-    r = await client.post(f"{API}/staff/auth/pin",
-                          json={"pin": "4444", "branch_id": str(branch.id), "staff_id": str(elsewhere.id)})
+    r = await client.post(PIN, json={"pin": "4444", "staff_id": str(elsewhere.id)}, headers=headers)
     assert r.status_code == 401
 
 
 async def test_lockout_follows_the_person_not_the_device(client, db, branch, waiter, kitchen):
-    for attempt in range(5):  # a fresh device id each time does not reset the count
-        r = await client.post(
-            f"{API}/staff/auth/pin",
-            json={"pin": "0000", "branch_id": str(branch.id), "staff_id": str(waiter.id), "device_id": f"d{attempt}"},
-        )
+    for attempt in range(5):  # a fresh tablet each time does not reset the count
+        r = await client.post(PIN, json={"pin": "0000", "staff_id": str(waiter.id)},
+                              headers=device_headers(branch, f"d{attempt}"))
         assert r.status_code == 401
-    locked = await client.post(
-        f"{API}/staff/auth/pin",
-        json={"pin": "9004", "branch_id": str(branch.id), "staff_id": str(waiter.id), "device_id": "brand-new"},
-    )
+    locked = await client.post(PIN, json={"pin": "9004", "staff_id": str(waiter.id)},
+                               headers=device_headers(branch, "brand-new"))
     assert locked.status_code == 429  # even the right PIN is refused while locked
     assert await db.scalar(select(AuditLog).where(AuditLog.action_type == "login_lockout"))
 
     # Everyone else is unaffected.
-    other = await client.post(f"{API}/staff/auth/pin",
-                              json={"pin": "9005", "branch_id": str(branch.id), "staff_id": str(kitchen.id),
-                                    "device_id": "brand-new"})
+    other = await client.post(PIN, json={"pin": "9005", "staff_id": str(kitchen.id)},
+                              headers=device_headers(branch, "brand-new"))
     assert other.status_code == 200
 
 

@@ -305,6 +305,7 @@ class AuditAction(StrEnum):
     SALE_RETURN = "sale_return"  # goods came back against a shop sale (credit note)
     PRICE_OVERRIDE = "price_override"  # a shop sale line was priced below what the cashier may give alone
     CREDIT_LIMIT_OVERRIDE = "credit_limit_override"  # a sale was charged to an account beyond its credit limit
+    PASSWORD_RESET = "password_reset"  # an owner or manager gave a staff member a temporary password
 
 
 class VoidRequestStatus(StrEnum):

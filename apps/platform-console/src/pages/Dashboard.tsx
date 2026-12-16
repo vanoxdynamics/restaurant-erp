@@ -28,7 +28,7 @@ export function DashboardPage() {
         </div>
       )}
 
-      <div className="grid cols-4">
+      <div className="grid stats">
         <div className="card stat">
           <h3>Subscribers</h3>
           <div className="value">{total}</div>

@@ -418,7 +418,10 @@ async def cancel_order(
     if order.status != OrderStatus.ACTIVE.value:
         raise InvalidTransition("Only active orders can be cancelled; void the bill first",
                                 details={"status": order.status})
-    approver_id = await resolve_approver(db, user, order.branch_id, payload.approver_pin, redis_client)
+    # Any floor or counter role may close an order without a manager. A manager's PIN, if given, is still recorded.
+    approver_id = None
+    if user.is_manager or payload.approver_pin:
+        approver_id = await resolve_approver(db, user, order.branch_id, payload.approver_pin, redis_client)
 
     live_ids = [i.id for i in order.items if i.status != OrderItemStatus.CANCELLED.value]
     for kot in await _void_kot_lines(db, live_ids):

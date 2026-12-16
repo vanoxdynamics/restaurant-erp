@@ -64,6 +64,7 @@ import {
   Device,
   DeviceLink,
   DeviceSetupCode,
+  TemporaryPassword,
   OfflineLease,
   OfflineSettings,
   OfflineSettingsUpdate,
@@ -157,6 +158,7 @@ function adaptStaff(raw: Raw): StaffUser {
     role: roleFromApi(raw.role),
     branch_id: raw.branch_id ?? undefined,
     is_active: raw.is_active,
+    must_change_password: raw.must_change_password === true,
   };
 }
 
@@ -739,11 +741,15 @@ export class RestaurantApiClient {
 
   // ---- Auth & branches --------------------------------------------------------
 
-  /** Staff PIN sign-in on a branch device (POS). */
-  /** Staff PIN sign-in on a branch device. Pass `staffId` to check the PIN against the person chosen on screen. */
-  async pinLogin(branchId: string, pin: string, deviceId?: string, staffId?: string): Promise<AuthSession> {
+  /**
+   * Staff PIN sign-in on a linked tablet: the PIN is checked against the person picked on screen. The branch comes from the
+   * device token; 401 `device_not_linked` / `device_revoked` when the tablet has no valid link.
+   */
+  async pinLogin(deviceToken: string, staffId: string, pin: string): Promise<AuthSession> {
     const raw = await this.request<Raw>('POST', '/staff/auth/pin', {
-      body: { branch_id: branchId, pin, device_id: deviceId, staff_id: staffId },
+      body: { pin, staff_id: staffId },
+      headers: { 'X-Device-Token': deviceToken },
+      anonymous: true,
     });
     this.token = raw.access_token;
     const me = await this.getMe();
@@ -817,6 +823,19 @@ export class RestaurantApiClient {
 
   async login(username: string, password: string): Promise<AuthSession> {
     const raw = await this.request<Raw>('POST', '/staff/auth/login', { body: { username, password } });
+    this.token = raw.access_token;
+    const me = await this.getMe();
+    return { access_token: raw.access_token, expires_at: Date.now() + raw.expires_in * 1000, user: me };
+  }
+
+  /**
+   * Replace the signed-in person's password (the way out of a temporary one). Every older session ends and a new one is
+   * returned, already set as this client's token.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<AuthSession> {
+    const raw = await this.request<Raw>('POST', '/staff/auth/change-password', {
+      body: { current_password: currentPassword, new_password: newPassword },
+    });
     this.token = raw.access_token;
     const me = await this.getMe();
     return { access_token: raw.access_token, expires_at: Date.now() + raw.expires_in * 1000, user: me };
@@ -1071,6 +1090,11 @@ export class RestaurantApiClient {
 
   async resetStaffPin(userId: string, pin: string): Promise<StaffUser> {
     return adaptStaff(await this.request<Raw>('POST', `/staff/${userId}/reset-pin`, { body: { pin } }));
+  }
+
+  /** A temporary password for someone who forgot theirs (shown once). Their sessions end; they choose their own at sign-in. */
+  async resetStaffPassword(userId: string): Promise<TemporaryPassword> {
+    return this.request<TemporaryPassword>('POST', `/staff/${userId}/reset-password`);
   }
 
   async setStaffActive(userId: string, isActive: boolean): Promise<StaffUser> {
@@ -1426,6 +1450,15 @@ export class RestaurantApiClient {
   async cancelOrderLine(orderId: string, lineId: string, reason: string): Promise<OrderDetail> {
     return adaptOrder(
       await this.request<Raw>('POST', `/orders/${orderId}/items/${lineId}/cancel`, { body: { reason } }),
+    );
+  }
+
+  /** Cancel a whole unbilled order: voids its KOTs and frees the table. The reason is optional. */
+  async cancelOrder(orderId: string, version: number, reason?: string, approverPin?: string): Promise<OrderDetail> {
+    return adaptOrder(
+      await this.request<Raw>('POST', `/orders/${orderId}/cancel`, {
+        body: { version, reason: reason?.trim() || undefined, approver_pin: approverPin || undefined },
+      }),
     );
   }
 

@@ -183,6 +183,16 @@ async def test_cancel_unfired_and_fired_items(client, db, waiter, manager):
     assert kots.json()[0]["status"] == "voided"
 
 
+async def test_waiter_closes_table_without_pin_or_reason(client, db, waiter, table):
+    item = await factories.make_menu_item(db)
+    order = await create_order(client, waiter, table, items=[line(item)])
+    await fire(client, waiter, order["id"])
+    r = await client.post(f"{API}/orders/{order['id']}/cancel", json={"version": 1}, headers=auth_headers(waiter))
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    assert (await db.get(DiningTable, table.id, populate_existing=True)).status == "vacant"
+
+
 async def test_cancel_order_frees_table(client, db, waiter, manager, table):
     item = await factories.make_menu_item(db)
     order = await create_order(client, waiter, table, items=[line(item)])

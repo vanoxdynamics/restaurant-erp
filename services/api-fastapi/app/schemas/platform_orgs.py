@@ -69,6 +69,8 @@ class OwnerSeed(BaseModel):
     pin: Pin
     branch_code: str = Field(pattern=r"^[A-Z0-9]{2,6}$")
     branch_name: str = Field(default="Main Branch", min_length=2, max_length=100)
+    # The password you set here is a temporary one: the owner must choose their own at first sign-in.
+    require_password_change: bool = False
 
 
 class BusinessSettings(BaseModel):
@@ -306,6 +308,19 @@ class ImpersonateBody(BaseModel):
     reason: Reason
     minutes: int = Field(default=15, ge=1, le=30)
     staff_id: Optional[uuid.UUID] = None  # default: the organization's first active owner
+
+
+class OwnerPasswordResetBody(BaseModel):
+    reason: Reason
+    staff_id: Optional[uuid.UUID] = None  # default: the organization's first active owner
+
+
+class OwnerPasswordReset(BaseModel):
+    """A temporary password, shown once. The owner must replace it at the next sign-in; their other sessions have ended."""
+    staff_id: uuid.UUID
+    username: str
+    full_name: str
+    temporary_password: str
 
 
 class ImpersonationToken(BaseModel):

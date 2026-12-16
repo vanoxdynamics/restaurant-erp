@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import (
-    CurrentUser, get_current_user, require_device, require_roles, require_roles_by_module, resolve_branch_id,
+    CurrentUser, get_current_user, get_current_user_pending_change, require_device, require_roles, require_roles_by_module, resolve_branch_id,
 )
 from app.core.database import get_db
 from app.core.enums import Role, ShiftStatus
-from app.core.errors import NotFound
+from app.core.errors import Forbidden, NotFound
 from app.core.lookups import get_or_404
 from app.core.modules import ModuleKey
 from app.core.pagination import PageParams, page_params
@@ -22,6 +22,7 @@ from app.modules.staff import service
 from app.schemas.common import Page
 from app.schemas.staff import (
     CashDayClose,
+    ChangePasswordRequest,
     CashDayOpen,
     CashDayRead,
     DeviceBranchRead,
@@ -41,6 +42,7 @@ from app.schemas.staff import (
     StaffUserCreate,
     StaffUserRead,
     StaffUserUpdate,
+    TemporaryPassword,
     TokenResponse,
 )
 
@@ -64,12 +66,15 @@ def _shift_view(user: CurrentUser, shift: Shift) -> Union[ShiftRead, ShiftReadMa
 @router.post("/auth/pin", response_model=TokenResponse)
 async def login_with_pin(
     payload: PINAuthRequest,
-    request: Request,
+    device: Device = Depends(require_device),
     db: AsyncSession = Depends(get_db),
     redis_client: aioredis.Redis = Depends(get_redis),
 ):
-    """Fast PIN-based authentication for captain handhelds and POS terminals."""
-    return await service.login_with_pin(db, redis_client, payload, _client_ip(request))
+    """
+    PIN sign-in for the person picked on a linked tablet's 'who is working' screen. Needs the X-Device-Token a manager issued
+    (401 `device_not_linked` / `device_revoked` without one): the branch is the device's, never the caller's say.
+    """
+    return await service.login_with_pin(db, redis_client, payload, device)
 
 
 @router.get("/auth/device", response_model=DeviceBranchRead)
@@ -123,8 +128,21 @@ async def login_with_password(
     return await service.login_with_password(db, redis_client, payload, _client_ip(request))
 
 
+@router.post("/auth/change-password", response_model=TokenResponse)
+async def change_password(
+    payload: ChangePasswordRequest,
+    user: CurrentUser = Depends(get_current_user_pending_change),
+    db: AsyncSession = Depends(get_db),
+    redis_client: aioredis.Redis = Depends(get_redis),
+):
+    """Choose a new password (also the way out of a temporary one). Returns a fresh session; all older ones end."""
+    if user.impersonated_by is not None:
+        raise Forbidden("Support sessions are read-only", code="impersonation_read_only")
+    return await service.change_password(db, redis_client, user, payload)
+
+
 @router.get("/me", response_model=StaffUserRead)
-async def get_me(user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_me(user: CurrentUser = Depends(get_current_user_pending_change), db: AsyncSession = Depends(get_db)):
     """Current user profile."""
     return await db.get(StaffUser, user.id)
 
@@ -173,6 +191,20 @@ async def reset_pin(
 ):
     """Set a new login PIN for a staff member."""
     return await service.reset_pin(db, user, staff_id, payload.pin)
+
+
+@router.post("/{staff_id}/reset-password", response_model=TemporaryPassword)
+async def reset_password(
+    staff_id: uuid.UUID,
+    user: CurrentUser = Depends(managers),
+    db: AsyncSession = Depends(get_db),
+    redis_client: aioredis.Redis = Depends(get_redis),
+):
+    """
+    A temporary password for a staff member who forgot theirs, shown once. Their sessions end and they must choose their own
+    password at the next sign-in. Managers reset only lower roles in their branch; 409 `use_change_password` for yourself.
+    """
+    return await service.reset_password(db, redis_client, user, staff_id)
 
 
 @router.post("/{staff_id}/revoke-sessions", response_model=StaffUserRead)

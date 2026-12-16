@@ -5,9 +5,10 @@ import { api, isApproval, newKey, type BillingTerm, type ChangePreview, type Eff
 import { useCan } from '../auth';
 import { date, label, localToIso, money, relativeDays } from '../format';
 import { InvoiceTable } from './invoices';
+import { Icon } from '../icons';
 import { Badge, CopyButton, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Segmented, Switch, useToast } from '../ui';
 
-type Dialog = null | 'suspend' | 'reinstate' | 'cancel' | 'activate' | 'extend' | 'change' | 'impersonate' | 'profile' | 'business'
+type Dialog = null | 'suspend' | 'reinstate' | 'cancel' | 'activate' | 'extend' | 'change' | 'impersonate' | 'ownerPassword' | 'profile' | 'business'
   | { module: ModuleState; enable: boolean };
 
 export function SubscriberDetailPage() {
@@ -26,12 +27,13 @@ export function SubscriberDetailPage() {
 
   return (
     <>
-      <p style={{ margin: '0 0 8px' }}><Link to="/subscribers">← Subscribers</Link></p>
+      <p style={{ margin: '0 0 10px' }}><Link className="back" to="/subscribers"><Icon.back />Subscribers</Link></p>
       <PageHead title={org.name} sub={<span className="actions"><code>{org.slug}</code><Badge value={org.status} /><Badge value={org.access} /></span>}>
         {can.manageBilling && !suspended && canActivate && <button className="btn primary" onClick={() => setDialog('activate')}>Start paid period</button>}
         {can.manageBilling && !suspended && <button className="btn danger" onClick={() => setDialog('suspend')}>Suspend</button>}
         {can.manageBilling && suspended && <button className="btn primary" onClick={() => setDialog('reinstate')}>Reinstate</button>}
         {can.impersonate && <button className="btn" onClick={() => setDialog('impersonate')}>View as owner</button>}
+        {can.impersonate && <button className="btn" onClick={() => setDialog('ownerPassword')}>Reset owner password</button>}
       </PageHead>
 
       {suspended && (
@@ -123,6 +125,7 @@ export function SubscriberDetailPage() {
       {dialog === 'extend' && sub && <ExtendDialog org={org} onClose={close} />}
       {dialog === 'change' && sub && <ChangeDialog org={org} onClose={close} />}
       {dialog === 'impersonate' && <ImpersonateDialog org={org} onClose={close} />}
+      {dialog === 'ownerPassword' && <OwnerPasswordDialog org={org} onClose={close} />}
       {dialog === 'profile' && <ProfileDialog org={org} onClose={close} />}
       {dialog === 'business' && categories.data && <BusinessDialog org={org} catalog={categories.data} onClose={close} />}
       {dialog && typeof dialog === 'object' && <ModuleDialog org={org} module={dialog.module} enable={dialog.enable} onClose={close} />}
@@ -507,6 +510,27 @@ function PreviewPanel({ preview, loading, error, currency }: { preview?: ChangeP
         )}
       </dl>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ owner password reset
+
+function OwnerPasswordDialog({ org, onClose }: { org: OrgDetail; onClose: () => void }) {
+  const run = useMutation({ mutationFn: (reason: string) => api.resetOwnerPassword(org.id, reason) });
+
+  if (run.data) {
+    return (
+      <Modal title="Temporary owner password" onClose={onClose}
+        lead={`For ${run.data.full_name} (${run.data.username}). Their sessions have ended; they must choose their own password at sign-in.`}>
+        <div className="alert warn">Shown once. Give it to the verified owner only, the way you hand over a new account.</div>
+        <div className="secret-box" aria-label="Temporary password">{run.data.temporary_password}</div>
+        <div className="foot"><CopyButton text={run.data.temporary_password} label="Copy password" /><button className="btn primary" onClick={onClose}>Done</button></div>
+      </Modal>
+    );
+  }
+  return (
+    <ReasonDialog title="Reset owner password" confirm="Reset password" busy={run.isPending} error={run.error} onClose={onClose} onSubmit={(r) => run.mutate(r)}
+      lead="For an owner who is locked out. Confirm who you are talking to first. Include the ticket number in the reason." />
   );
 }
 

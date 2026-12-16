@@ -16,10 +16,17 @@ values of 32+ characters and `DEBUG` must be false, or the app refuses to start.
 Every API route requires `Authorization: Bearer <token>` except the two login routes.
 
 - `POST /api/v1/staff/auth/login` — username + password (owners, managers).
-- `POST /api/v1/staff/auth/pin` — `{branch_id, pin, device_id?}` for POS/handhelds. PINs are unique
-  per branch among active staff.
+- `POST /api/v1/staff/auth/pin` — `{staff_id, pin}` with the linked tablet's `X-Device-Token` (401 `device_not_linked` /
+  `device_revoked` without a valid one). The branch is the device's; a `branch_id` in the body that differs is refused. The PIN
+  is checked against the person picked on the 'who is working' screen only.
 
-Both are rate limited (5 failures → 5-minute lockout, `429` with `Retry-After`). Manager screens
+Both are rate limited (5 failures → 5-minute lockout, `429` with `Retry-After`); PIN failures count per person and per tablet.
+
+A forgotten password: an owner (or a manager, for lower roles) calls `POST /staff/{id}/reset-password`, and a locked-out owner
+is reset from the platform console (`POST /platform/organizations/{id}/owner-password-reset`, support or super admin with a
+fresh step-up). Either returns a temporary password once, ends the person's sessions and lifts their username lockout. A
+temporary password holds back password sessions (403 `password_change_required`) until `POST /staff/auth/change-password`;
+PIN sessions on the till are not held. Manager screens
 (staff management, analytics) require a password login, not a PIN session. Sensitive actions
 (voids, cancellations, large discounts) by non-managers take a manager's `approver_pin`.
 
@@ -356,9 +363,7 @@ every existing endpoint answers as before (the only new field on an existing res
   "offline_lease"`, the device as subject, `branch_id`, `org`, `series`, `max_sales`, `max_cash`; valid for `offline_max_hours`),
   `device_id`, `branch_id`, `series_letter`, `issued_at`, `expires_at`, `max_sales`, `max_cash` and `server_time`. Each call gives
   a fresh lease and nothing is stored. A lease is never accepted as a login or as a device token.
-- **Known gap, unchanged in this phase:** `POST /staff/auth/pin` does not look at the device record. A revoked device cannot
-  fetch the staff list, so the app cannot reach its PIN pad, but the endpoint itself still answers anyone who sends a branch, a
-  staff id and a PIN, as before.
+- `POST /staff/auth/pin` needs the device token too, so a revoked device can no longer sign anyone in.
 
 ## Subscription billing
 

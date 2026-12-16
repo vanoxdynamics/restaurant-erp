@@ -304,6 +304,10 @@ export function useUpdateStaffPIN() {
   });
 }
 
+export function useResetStaffPassword() {
+  return useMutation({ mutationFn: (userId: string) => apiClient.resetStaffPassword(userId) });
+}
+
 export function useDeleteStaffUser() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -466,6 +470,15 @@ export function useCancelOrderLine() {
   return useMutation({
     mutationFn: ({ orderId, lineId, reason }: { orderId: string; lineId: string; reason: string }) =>
       apiClient.cancelOrderLine(orderId, lineId, reason),
+    onSettled: (_data, _error, vars) => invalidate(vars.orderId),
+  });
+}
+
+export function useCancelOrder() {
+  const invalidate = useInvalidateOrder();
+  return useMutation({
+    mutationFn: ({ orderId, version, reason, approverPin }: { orderId: string; version: number; reason?: string; approverPin?: string }) =>
+      apiClient.cancelOrder(orderId, version, reason, approverPin),
     onSettled: (_data, _error, vars) => invalidate(vars.orderId),
   });
 }

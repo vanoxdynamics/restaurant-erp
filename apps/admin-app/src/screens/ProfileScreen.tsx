@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, colors, Input, Modal, RoleBadge, spacing, typography, fontFace } from '@repo/shared-ui';
-import { StaffRole, catalogLabel, roleLabel } from '@repo/shared-utils';
+import { StaffRole, businessTypeName, businessTypeSummary, catalogLabel, erpFeatures } from '@repo/shared-utils';
 import { ApiError, useEntitlements } from '@repo/api-client';
 import { BranchPicker } from '../components/BranchPicker';
 import { Icon } from '../components/Icon';
@@ -58,7 +58,9 @@ export const ProfileScreen: React.FC = () => {
   };
   const canSwitch = branches.length > 1;
   const initials = (currentUser?.full_name ?? '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
-  const category = useEntitlements().data?.category;
+  const entitlements = useEntitlements().data;
+  const category = entitlements?.category;
+  const features = entitlements ? erpFeatures(entitlements.category, entitlements.modules) : null;
   const abilities = currentUser ? CAN_DO[currentUser.role] : undefined;
 
   return (
@@ -71,6 +73,39 @@ export const ProfileScreen: React.FC = () => {
         <Text style={styles.sub}>@{currentUser?.username}</Text>
         {currentUser ? <RoleBadge role={currentUser.role} category={category} /> : null}
       </View>
+
+      {entitlements && features ? (
+        <>
+          <Text style={styles.sectionTitle}>Your ERP</Text>
+          <Card style={styles.card}>
+            <Text style={styles.label}>{businessTypeName(entitlements.category)} ERP</Text>
+            <Text style={styles.sub}>{businessTypeSummary(entitlements.category)}</Text>
+            {entitlements.access !== 'full' ? (
+              <Text style={styles.notice}>
+                {entitlements.access === 'read_only'
+                  ? 'Read only: you can see everything but not make changes until the plan is renewed.'
+                  : 'Access is paused. Contact support to restore it.'}
+              </Text>
+            ) : null}
+            <Text style={styles.groupTitle}>Included in your plan</Text>
+            {features.included.map((f) => (
+              <View key={f.key} style={styles.ability}>
+                <Icon name="check" size={16} color={colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.abilityText}>{f.name}</Text>
+                  <Text style={styles.sub}>{f.description}</Text>
+                </View>
+              </View>
+            ))}
+            {features.notIncluded.length ? (
+              <>
+                <Text style={styles.groupTitle}>Available to add</Text>
+                <Text style={styles.sub}>{features.notIncluded.map((f) => f.name).join(' · ')}</Text>
+              </>
+            ) : null}
+          </Card>
+        </>
+      ) : null}
 
       {abilities ? (
         <>
@@ -155,6 +190,8 @@ const styles = StyleSheet.create({
   card: { marginBottom: spacing.xl, gap: spacing.sm },
   ability: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   abilityText: { ...typography.body, color: colors.text, flex: 1 },
+  groupTitle: { ...typography.caption, color: colors.textSecondary, ...fontFace.semibold, marginTop: spacing.sm },
+  notice: { ...typography.caption, color: colors.warning, backgroundColor: colors.warningBg, padding: spacing.sm, borderRadius: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   label: { ...typography.bodyBold, color: colors.text },
   branchRow: { flexDirection: 'row', alignItems: 'center' },

@@ -7,7 +7,7 @@ import { ErrorBox, Loading, PageHead } from '../ui';
 
 const ACTIONS = [
   'auth.login', 'auth.login_failed', 'auth.2fa_failed', 'auth.refresh_reuse_detected', 'auth.step_up', 'admin.create', 'admin.update',
-  'org.create', 'org.suspend', 'org.reinstate', 'org.impersonate', 'org.module_override', 'subscription.update', 'subscription.extend',
+  'org.create', 'org.suspend', 'org.reinstate', 'org.impersonate', 'org.owner_password_reset', 'org.module_override', 'subscription.update', 'subscription.extend',
   'subscription.cancel', 'subscription.activate', 'platform.module_switch', 'platform.module_bulk', 'plan.create', 'plan.update',
 ];
 const PAGE = 50;

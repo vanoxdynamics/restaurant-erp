@@ -10,6 +10,7 @@ import {
   OrderLine,
   VoidApprovalItem,
   useAdvanceTicket,
+  useCancelOrder,
   useCancelOrderLine,
   useFloorLayout,
   useOrder,
@@ -23,7 +24,7 @@ import {
 import { ItemOptionsSheet, StepButton } from '../components/ItemOptionsSheet';
 import { CartBar } from '../components/CartBar';
 import { MenuPanel } from '../components/MenuPanel';
-import { NoteSheet, TransferSheet, VoidRequestSheet } from '../components/Sheets';
+import { CloseTableSheet, NoteSheet, TransferSheet, VoidRequestSheet } from '../components/Sheets';
 import { QueryState } from '../components/QueryState';
 import { TopBar } from '../components/TopBar';
 import { Icon } from '../components/Icon';
@@ -93,12 +94,14 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
   const requestVoid = useRequestVoid();
   const voidTicketNow = useVoidTicket();
   const transfer = useTransferTable();
+  const cancelOrder = useCancelOrder();
 
   const [tab, setTab] = useState<'menu' | 'order'>('menu');
   const [optionsItem, setOptionsItem] = useState<MenuItem | null>(null);
   const [noteFor, setNoteFor] = useState<CartLine | null>(null);
   const [voidTicket, setVoidTicket] = useState<KitchenTicket | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -219,12 +222,86 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
     }
   };
 
+  // Closing cancels the whole unbilled order and frees the table, after a plain confirm.
+  const liveLines = (order?.lines ?? []).filter((l) => l.status !== 'cancelled');
+  const isTable = order?.order_type === 'dine_in';
+  const submitClose = async (reason?: string) => {
+    if (!order) return;
+    setSheetError(null);
+    try {
+      await cancelOrder.mutateAsync({ orderId, version: order.version, reason });
+      clear(orderId);
+      setCloseOpen(false);
+      onBack();
+    } catch (e) {
+      setSheetError(errorText(e));
+    }
+  };
+  const closeButton = editable ? (
+    <Button
+      title={isTable ? 'Close table' : 'Cancel order'}
+      variant="ghost"
+      size="sm"
+      onPress={() => {
+        setSheetError(null);
+        setCloseOpen(true);
+      }}
+      textStyle={{ color: colors.danger }}
+      icon={<Icon name="x-circle" size={16} color={colors.danger} />}
+    />
+  ) : null;
+
   const allTables = (floorQuery.data ?? []).flatMap((f) => f.tables);
   const subtitle = order
     ? [`#${order.order_number.split('-').pop()}`, order.order_type === 'dine_in' ? `${order.guest_count} guests` : null, humanizeLabel(order.status.toUpperCase())]
         .filter(Boolean)
         .join(' · ')
     : undefined;
+
+  // The total and Bill bar. On a narrow screen it also sits under the menu, so Bill is one tap away on either tab.
+  const footer = (
+    <View style={styles.footer}>
+      <View style={styles.totals}>
+        <Text style={styles.totalLabel}>Order total</Text>
+        <Text style={styles.totalValue}>{money((order?.subtotal_paise ?? 0) + cartTotal)}</Text>
+      </View>
+      <View style={styles.footerActions}>
+        {order?.order_type === 'dine_in' && editable && !cashier ? (
+          <Button
+            title="Transfer"
+            variant="secondary"
+            onPress={() => {
+              setSheetError(null);
+              setTransferOpen(true);
+            }}
+            icon={<Icon name="shuffle" size={16} color={colors.text} />}
+          />
+        ) : null}
+        {onBill && plan.canBill(role) && order && ['active', 'billed'].includes(order.status) && order.lines.length > 0 ? (
+          <Button
+            title={order.status === 'billed' ? 'Payment' : 'Bill'}
+            variant={sends ? 'secondary' : 'primary'}
+            onPress={onBill}
+            disabled={cartCount > 0}
+            size={sends ? 'md' : 'lg'}
+            style={sends ? undefined : { flex: 1 }}
+          />
+        ) : null}
+        {sends ? (
+        <Button
+          // Without a kitchen screen the order goes to the kitchen on paper: the waiter prints the KOT and hands it over.
+          title={`${plan.slip ? (atCounter ? 'Send KOT' : 'Print KOT') : 'Send to kitchen'}${cartCount ? ` · ${cartCount}` : ''}`}
+          onPress={sendToKitchen}
+          disabled={!editable || cartCount === 0}
+          loading={send.isPending}
+          style={{ flex: 1 }}
+          size="lg"
+        />
+        ) : null}
+      </View>
+      {!editable && order ? <Text style={styles.lockedNote}>This order is {order.status}; it can no longer be changed.</Text> : null}
+    </View>
+  );
 
   const orderPanel = (
     <View style={styles.orderPanel}>
@@ -417,53 +494,13 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
         </QueryState>
       </ScrollView>
 
-      <View style={styles.footer}>
-        <View style={styles.totals}>
-          <Text style={styles.totalLabel}>Order total</Text>
-          <Text style={styles.totalValue}>{money((order?.subtotal_paise ?? 0) + cartTotal)}</Text>
-        </View>
-        <View style={styles.footerActions}>
-          {order?.order_type === 'dine_in' && editable && !cashier ? (
-            <Button
-              title="Transfer"
-              variant="secondary"
-              onPress={() => {
-                setSheetError(null);
-                setTransferOpen(true);
-              }}
-              icon={<Icon name="shuffle" size={16} color={colors.text} />}
-            />
-          ) : null}
-          {onBill && plan.canBill(role) && order && ['active', 'billed'].includes(order.status) && order.lines.length > 0 ? (
-            <Button
-              title={order.status === 'billed' ? 'Payment' : 'Bill'}
-              variant={sends ? 'secondary' : 'primary'}
-              onPress={onBill}
-              disabled={cartCount > 0}
-              size={sends ? 'md' : 'lg'}
-              style={sends ? undefined : { flex: 1 }}
-            />
-          ) : null}
-          {sends ? (
-          <Button
-            // Without a kitchen screen the order goes to the kitchen on paper: the waiter prints the KOT and hands it over.
-            title={`${plan.slip ? (atCounter ? 'Send KOT' : 'Print KOT') : 'Send to kitchen'}${cartCount ? ` · ${cartCount}` : ''}`}
-            onPress={sendToKitchen}
-            disabled={!editable || cartCount === 0}
-            loading={send.isPending}
-            style={{ flex: 1 }}
-            size="lg"
-          />
-          ) : null}
-        </View>
-        {!editable && order ? <Text style={styles.lockedNote}>This order is {order.status}; it can no longer be changed.</Text> : null}
-      </View>
+      {footer}
     </View>
   );
 
   return (
     <View style={styles.container}>
-      <TopBar title={title} subtitle={subtitle} onBack={onBack} />
+      <TopBar title={title} subtitle={subtitle} onBack={onBack} right={closeButton} />
 
       <QueryState query={orderQuery}>
         {wide ? (
@@ -497,7 +534,9 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
                 </View>
                 {editable && cartCount > 0 ? (
                   <CartBar count={cartCount} totalPaise={pendingTotal} onPress={() => setTab('order')} />
-                ) : null}
+                ) : (
+                  footer
+                )}
               </>
             ) : (
               orderPanel
@@ -524,6 +563,18 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
         error={sheetError}
         onClose={() => setVoidTicket(null)}
         onSubmit={submitVoid}
+      />
+      <CloseTableSheet
+        visible={closeOpen}
+        label={title}
+        isTable={isTable}
+        itemCount={liveLines.reduce((n, l) => n + l.quantity, 0)}
+        amountText={money(order?.subtotal_paise ?? 0)}
+        sentToKitchen={liveLines.some((l) => l.status !== 'ordered')}
+        loading={cancelOrder.isPending}
+        error={sheetError}
+        onClose={() => setCloseOpen(false)}
+        onSubmit={submitClose}
       />
       <TransferSheet
         visible={transferOpen}

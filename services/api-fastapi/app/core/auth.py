@@ -60,11 +60,21 @@ class CurrentUser:
     impersonated_by: Optional[uuid.UUID] = None
     # Set when the caller is a linked device acting as the branch's print station, not a person (see require_print_station).
     device_id: Optional[str] = None
+    # The password is a temporary one; see get_current_user.
+    must_change_password: bool = False
 
     @property
     def staff_id(self) -> Optional[uuid.UUID]:
         """The person to attribute an action to; None when a device acted on its own."""
         return None if self.device_id else self.id
+
+    @property
+    def held_for_password_change(self) -> bool:
+        """
+        A password session on a temporary password: held back until it is replaced. A PIN session is not (the temporary thing
+        is the password, and the till cannot change it), nor is a support session (it looks at the account as it is).
+        """
+        return self.must_change_password and self.auth_method == "pwd" and self.impersonated_by is None
 
     @property
     def is_manager(self) -> bool:
@@ -129,6 +139,7 @@ async def resolve_token(db: AsyncSession, token: Optional[str]) -> CurrentUser:
         full_name=user.full_name,
         auth_method=payload.get("amr", "pwd"),
         impersonated_by=_impersonator(payload),
+        must_change_password=user.must_change_password,
     )
 
 
@@ -237,18 +248,29 @@ async def require_print_station(
     )
 
 
-async def get_current_user(
+async def get_current_user_pending_change(
     request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
     db: AsyncSession = Depends(get_db),
     redis_client: aioredis.Redis = Depends(get_redis),
 ) -> CurrentUser:
-    """Authenticate, then apply the organization's subscription state (suspended / read-only)."""
+    """
+    Authenticate, then apply the organization's subscription state (suspended / read-only). Lets through someone who still has
+    to change a temporary password: only the profile and the change-password endpoint use this; everything else uses
+    `get_current_user`.
+    """
     user = await resolve_token(db, creds.credentials if creds else None)
     await scope_session(db, user.organization_id)  # database-level backstop: this request can only see its own organization
     if user.impersonated_by is not None and request.method.upper() not in SAFE_METHODS:
         raise Forbidden("Support sessions are read-only", code="impersonation_read_only")
     enforce_access(await get_entitlements(db, user.organization_id, redis_client), request.method, owner=user.is_owner)
+    return user
+
+
+async def get_current_user(user: CurrentUser = Depends(get_current_user_pending_change)) -> CurrentUser:
+    """The signed-in user, once any temporary password has been replaced (403 `password_change_required` until then)."""
+    if user.held_for_password_change:
+        raise Forbidden("Choose a new password before you continue", code="password_change_required")
     return user
 
 

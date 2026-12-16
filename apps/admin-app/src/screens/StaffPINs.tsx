@@ -8,6 +8,7 @@ import {
   useCreateDeviceSetupCode,
   useCreateStaffUser,
   useDeleteStaffUser,
+  useResetStaffPassword,
   useEntitlements,
   useSetStaffActive,
   useShiftAudits,
@@ -44,6 +45,7 @@ export const StaffPINsScreen: React.FC = () => {
   const setActive = useSetStaffActive();
   const deleteStaff = useDeleteStaffUser();
   const createCode = useCreateDeviceSetupCode();
+  const resetPassword = useResetStaffPassword();
 
   // Link a new tablet: a one-time code the tablet's setup screen asks for.
   const [linkOpen, setLinkOpen] = useState(false);
@@ -72,6 +74,27 @@ export const StaffPINsScreen: React.FC = () => {
   const [pinTarget, setPinTarget] = useState<StaffUser | null>(null);
   const [newPin, setNewPin] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+
+  // Reset password (managers and owners sign in to this app with one)
+  const [passwordTarget, setPasswordTarget] = useState<StaffUser | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const openPassword = (staff: StaffUser) => {
+    resetPassword.reset();
+    setPasswordError(null);
+    setPasswordTarget(staff);
+  };
+  const confirmPassword = async () => {
+    if (!passwordTarget) return;
+    try {
+      await resetPassword.mutateAsync(passwordTarget.id);
+    } catch (e) {
+      setPasswordError(errorText(e));
+    }
+  };
+  const closePassword = () => {
+    setPasswordTarget(null);
+    resetPassword.reset(); // the temporary password is shown once
+  };
 
   // Activate / deactivate
   const [activeTarget, setActiveTarget] = useState<StaffUser | null>(null);
@@ -217,6 +240,9 @@ export const StaffPINsScreen: React.FC = () => {
                     {staff.is_active ? (
                       <Button title="Reset PIN" size="sm" variant="outline" onPress={() => openPin(staff)} />
                     ) : null}
+                    {staff.is_active && (staff.role === StaffRole.MANAGER || staff.role === StaffRole.OWNER) ? (
+                      <Button title="Reset password" size="sm" variant="outline" onPress={() => openPassword(staff)} />
+                    ) : null}
                     <Button
                       title={staff.is_active ? 'Deactivate' : 'Reactivate'}
                       size="sm"
@@ -330,6 +356,42 @@ export const StaffPINsScreen: React.FC = () => {
           onChangeText={setNewPin}
           error={pinError ?? undefined}
         />
+      </Modal>
+
+      {/* Reset password: confirm, then show the temporary password once */}
+      <Modal
+        visible={passwordTarget !== null}
+        onClose={closePassword}
+        title="Reset password"
+        subtitle={passwordTarget?.full_name}
+        footer={
+          resetPassword.data ? (
+            <Button title="Done" variant="primary" onPress={closePassword} />
+          ) : (
+            <>
+              <Button title="Cancel" variant="secondary" onPress={closePassword} />
+              <Button title="Reset" variant="danger" onPress={confirmPassword} loading={resetPassword.isPending} />
+            </>
+          )
+        }
+      >
+        {resetPassword.data ? (
+          <>
+            <Text style={styles.setupCode} selectable>
+              {resetPassword.data.temporary_password}
+            </Text>
+            <Text style={styles.modalBody}>
+              Give this to @{resetPassword.data.username} in person. It is shown only once, and they must choose their own
+              password when they sign in.
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.modalBody}>
+            For someone who forgot their password. They are signed out everywhere and get a temporary password to sign in
+            with. Their PIN does not change.
+          </Text>
+        )}
+        {passwordError ? <Text style={styles.modalError}>{passwordError}</Text> : null}
       </Modal>
 
       {/* Deactivate / reactivate */}

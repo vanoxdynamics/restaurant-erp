@@ -47,6 +47,8 @@ from app.schemas.platform_orgs import (
     OrganizationDetail,
     OrganizationSummary,
     OrganizationUpdate,
+    OwnerPasswordReset,
+    OwnerPasswordResetBody,
     PlanCreate,
     PlanRead,
     PlanUpdate,
@@ -427,6 +429,17 @@ async def clear_module(org_id: uuid.UUID, module_key: str, request: Request,
     """Remove the override so the plan decides again."""
     await module_service.clear_module_override(db, redis_client, actor, org_id, module_key, reason.strip(), request_meta(request))
     return await org_service.organization_detail(db, org_id)
+
+
+@router.post("/organizations/{org_id}/owner-password-reset", response_model=OwnerPasswordReset)
+async def reset_owner_password(org_id: uuid.UUID, body: OwnerPasswordResetBody, request: Request,
+                               actor: PlatformPrincipal = Depends(require_step_up(SUPER, SUPPORT)),
+                               db: AsyncSession = Depends(get_db), redis_client: aioredis.Redis = Depends(get_redis)):
+    """
+    A temporary password for a locked-out owner, shown once: hand it over the way you would a new account's. Their sessions
+    end and they must choose their own password at the next sign-in. Audited.
+    """
+    return await org_service.reset_owner_password(db, redis_client, actor, org_id, body, request_meta(request))
 
 
 @router.post("/organizations/{org_id}/impersonate", response_model=ImpersonationToken)

@@ -72,6 +72,9 @@ async def authenticate_ws(websocket: WebSocket, branch_id: uuid.UUID, topic: Top
         return None
 
     allowed_roles = TOPIC_ROLES.get(topic)
+    if user.held_for_password_change:  # a temporary password gets no live data
+        await websocket.close(code=4403)
+        return None
     if not can_access_branch(user, branch_id) or (allowed_roles and user.role not in allowed_roles):
         await websocket.close(code=4403)
         return None

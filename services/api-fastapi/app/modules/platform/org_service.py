@@ -20,7 +20,10 @@ from app.core.enums import BillingTerm, InvoiceKind, InvoiceStatus, OrgStatus, R
 from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.modules import MODULES, ModuleKey, core_modules_for, modules_for
 from app.core.money import ZERO, q
-from app.core.security import compute_pin_lookup, create_access_token, get_password_hash, get_pin_hash
+from app.core.rate_limit import LoginRateLimiter
+from app.core.security import (
+    compute_pin_lookup, create_access_token, generate_temporary_password, get_password_hash, get_pin_hash,
+)
 from app.models.floor import Branch
 from app.models.invoicing import Invoice
 from app.models.organization import Organization
@@ -38,6 +41,8 @@ from app.schemas.platform_orgs import (
     ExtendBody,
     ImpersonateBody,
     ImpersonationToken,
+    OwnerPasswordReset,
+    OwnerPasswordResetBody,
     OpenEndedBody,
     OrganizationCreate,
     OrganizationUpdate,
@@ -165,6 +170,7 @@ async def create_organization(db: AsyncSession, redis_client: aioredis.Redis, ac
             organization_id=org.id, branch_id=branch.id, username=owner.username, full_name=owner.full_name,
             role=Role.OWNER.value, hashed_password=get_password_hash(owner.password.get_secret_value()),
             hashed_pin=get_pin_hash(owner.pin), pin_length=len(owner.pin), pin_lookup=compute_pin_lookup(branch.id, owner.pin),
+            must_change_password=owner.require_password_change,
         ))
         db.add_all(OrganizationModule(organization_id=org.id, module_key=k, enabled=on, reason="Chosen at onboarding",
                                       set_by=actor.admin.id) for k, on in module_overrides.items())
@@ -716,6 +722,38 @@ async def make_open_ended(db: AsyncSession, redis_client: aioredis.Redis, actor:
 
 
 # --- support impersonation ----------------------------------------------------------------------------------------
+
+
+async def reset_owner_password(db: AsyncSession, redis_client: aioredis.Redis, actor: PlatformPrincipal, org_id: uuid.UUID,
+                               payload: OwnerPasswordResetBody, meta: RequestMeta) -> OwnerPasswordReset:
+    """
+    Give a locked-out owner a temporary password, shown once. Every session of theirs ends, any sign-in lockout on their
+    username is lifted, and they must choose their own password at the next sign-in. Owners reset their own staff.
+    """
+    await load_org(db, org_id)
+    stmt = select(StaffUser).where(StaffUser.organization_id == org_id, StaffUser.is_active.is_(True),
+                                   StaffUser.role == Role.OWNER.value)
+    if payload.staff_id:
+        stmt = stmt.where(StaffUser.id == payload.staff_id)
+    target = (await db.scalars(stmt.order_by(StaffUser.created_at).limit(1).with_for_update())).first()
+    if target is None:
+        raise NotFound("No matching active owner in this organization")
+    temporary = generate_temporary_password()
+    target.hashed_password = get_password_hash(temporary)
+    target.must_change_password = True
+    target.token_version += 1
+    await append_audit(db, action="org.owner_password_reset", admin_id=actor.admin.id, target_type="organization",
+                       target_id=org_id, after={"staff_id": str(target.id), "username": target.username},
+                       reason=payload.reason, meta=meta)
+    await raise_alert(db, "org.owner_password_reset", AlertSeverity.INFO,
+                      f"{actor.admin.email} reset the owner password of organization {org_id}",
+                      {"by": actor.admin.email, "organization_id": org_id, "reason": payload.reason})
+    add_subscription_event(db, org_id, "owner_password_reset", actor.admin.id,
+                           {"staff": target.username, "reason": payload.reason})
+    await db.commit()
+    await LoginRateLimiter(redis_client, scope="pwd-user", key=target.username).reset()  # let them sign in now
+    return OwnerPasswordReset(staff_id=target.id, username=target.username, full_name=target.full_name,
+                              temporary_password=temporary)
 
 
 async def impersonate(db: AsyncSession, actor: PlatformPrincipal, org_id: uuid.UUID, payload: ImpersonateBody,

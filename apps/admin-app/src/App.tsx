@@ -30,6 +30,7 @@ import { ProfileScreen } from './screens/ProfileScreen';
 import { InsightsHub, InsightsView } from './screens/InsightsHub';
 import { AppStoreBottomBar, AppStoreTabKey } from './components/AppStoreBottomBar';
 import { useAuthStore } from './stores/authStore';
+import { ChangePasswordScreen } from './screens/ChangePasswordScreen';
 import { SignInScreen } from './screens/SignInScreen';
 import { BranchPicker } from './components/BranchPicker';
 import { useEntitlements, useVoidApprovals } from '@repo/api-client';
@@ -212,7 +213,7 @@ export default function App(): React.JSX.Element {
           <AdminAppMain />
         ) : (
           <SafeAreaView style={styles.container}>
-            <SignInScreen />
+            {status === 'password_change' ? <ChangePasswordScreen /> : <SignInScreen />}
           </SafeAreaView>
         )}
       </QueryClientProvider>

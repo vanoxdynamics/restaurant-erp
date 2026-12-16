@@ -81,6 +81,69 @@ export const VoidRequestSheet: React.FC<VoidRequestSheetProps> = ({ ticket, load
   );
 };
 
+// ---- Close table (cancel the whole order) ----------------------------------------
+
+const CLOSE_REASONS = ['Opened by mistake', 'Guests left without ordering', 'Guests left before food', 'Duplicate order'];
+
+export interface CloseTableSheetProps {
+  visible: boolean;
+  /** "Table T4" or "Takeaway #0008". */
+  label: string;
+  isTable: boolean;
+  itemCount: number;
+  amountText: string;
+  /** Items already went to the kitchen: they are voided too. */
+  sentToKitchen: boolean;
+  loading?: boolean;
+  error?: string | null;
+  onClose: () => void;
+  onSubmit: (reason?: string) => void;
+}
+
+/** A plain "are you sure" before cancelling the whole order. The reason is optional: tap one to note it, tap again to clear. */
+export const CloseTableSheet: React.FC<CloseTableSheetProps> = ({
+  visible, label, isTable, itemCount, amountText, sentToKitchen, loading, error, onClose, onSubmit,
+}) => {
+  const [reason, setReason] = useState<string | null>(null);
+  useEffect(() => {
+    if (visible) setReason(null);
+  }, [visible]);
+  const action = isTable ? 'Close table' : 'Cancel order';
+
+  return (
+    <Modal
+      visible={visible}
+      onClose={onClose}
+      title={`${action}?`}
+      subtitle={label}
+      footer={
+        <>
+          <Button title="Keep it open" variant="secondary" onPress={onClose} />
+          <Button title={action} variant="danger" onPress={() => onSubmit(reason ?? undefined)} loading={loading} />
+        </>
+      }
+    >
+      <View style={styles.warning} accessibilityRole="alert">
+        <Text style={styles.warningTitle}>This cancels the order without a bill. It cannot be undone.</Text>
+        {itemCount > 0 ? (
+          <Text style={styles.warningText}>
+            {itemCount} {itemCount === 1 ? 'item' : 'items'} ({amountText}) will be cancelled and no payment is taken.
+          </Text>
+        ) : null}
+        {sentToKitchen ? <Text style={styles.warningText}>Food already sent to the kitchen is voided. Tell the kitchen to stop.</Text> : null}
+        {isTable ? <Text style={styles.warningText}>The table becomes free for new guests.</Text> : null}
+      </View>
+      <Text style={styles.label}>Reason (optional)</Text>
+      <View style={styles.choices}>
+        {CLOSE_REASONS.map((r) => (
+          <Choice key={r} label={r} selected={reason === r} onPress={() => setReason(reason === r ? null : r)} />
+        ))}
+      </View>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </Modal>
+  );
+};
+
 // ---- Transfer table ---------------------------------------------------------------
 
 export interface TransferSheetProps {
@@ -198,5 +261,20 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.danger,
     marginTop: spacing.md,
+  },
+  warning: {
+    backgroundColor: colors.dangerBg,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    gap: spacing.xs,
+    marginBottom: spacing.lg,
+  },
+  warningTitle: {
+    ...typography.bodyBold,
+    color: colors.danger,
+  },
+  warningText: {
+    ...typography.caption,
+    color: colors.text,
   },
 });

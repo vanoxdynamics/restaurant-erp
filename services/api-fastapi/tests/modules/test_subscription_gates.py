@@ -15,7 +15,7 @@ from app.core.entitlements import INACTIVE_MESSAGE, invalidate_entitlements
 from app.models import Organization, Subscription
 from app.modules.platform import billing_service
 from app.modules.platform.billing_service import run_billing_sweep
-from tests.factories import auth_headers
+from tests.factories import auth_headers, device_headers
 from tests.flows import API
 from tests.modules.test_offline_groundwork import LEASE, ROSTER, link, ready
 from tests.test_realtime import _auth, realtime_router, ws_app  # noqa: F401  (ws_app is a fixture)
@@ -82,9 +82,8 @@ async def test_owner_sign_in_is_refused_with_the_date_and_whom_to_call(client, d
 async def test_staff_sign_in_is_refused_without_dates_or_reasons(client, db, branch, manager, cashier, redis_client):
     await lapse(db, branch.organization_id, redis_client)
     assert says_only_inactive(await client.post(LOGIN, json={"username": manager.username, "password": PASSWORD}))
-    assert says_only_inactive(await client.post(PIN, json={"branch_id": str(branch.id), "pin": "9002"}))
-    assert says_only_inactive(await client.post(PIN, json={"branch_id": str(branch.id), "pin": "9002",
-                                                           "staff_id": str(cashier.id)}))
+    assert says_only_inactive(await client.post(PIN, json={"pin": "9002", "staff_id": str(cashier.id)},
+                                                headers=device_headers(branch)))
 
 
 async def test_a_suspended_business_cannot_sign_in(client, db, branch, owner, cashier, redis_client):
@@ -92,8 +91,8 @@ async def test_a_suspended_business_cannot_sign_in(client, db, branch, owner, ca
     e = error(await client.post(LOGIN, json={"username": owner.username, "password": PASSWORD}))
     assert e["code"] == "organization_suspended"
     assert e["details"] == {"reason": "suspended", "support_contact": SUPPORT}
-    assert says_only_inactive(await client.post(PIN, json={"branch_id": str(branch.id), "pin": "9002"}),
-                              code="organization_suspended")
+    assert says_only_inactive(await client.post(PIN, json={"pin": "9002", "staff_id": str(cashier.id)},
+                                                headers=device_headers(branch)), code="organization_suspended")
 
 
 async def test_a_wrong_password_says_nothing_about_the_business(client, db, branch, owner, redis_client):
@@ -115,7 +114,8 @@ async def test_flag_off_a_read_only_business_still_signs_in(client, db, branch, 
     monkeypatch.setattr(settings, "SUBSCRIPTION_HARD_LOCK", False)
     await lapse(db, branch.organization_id, redis_client)
     assert (await client.post(LOGIN, json={"username": owner.username, "password": PASSWORD})).status_code == 200
-    assert (await client.post(PIN, json={"branch_id": str(branch.id), "pin": "9002"})).status_code == 200
+    assert (await client.post(PIN, json={"pin": "9002", "staff_id": str(cashier.id)},
+                              headers=device_headers(branch))).status_code == 200
 
 
 # --- the session ------------------------------------------------------------------------------------------------------

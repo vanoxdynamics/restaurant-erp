@@ -2,12 +2,12 @@
 
 import uuid
 from decimal import Decimal
-from typing import Dict, Iterable, Optional
+from typing import Dict, Iterable, Optional, Union
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import token_claims
+from app.core.auth import DEVICE_TOKEN_TYPE, token_claims
 from app.core.entitlements import ensure_legacy_subscription
 from app.core.security import compute_pin_lookup, create_access_token, get_password_hash, get_pin_hash
 from app.models import (
@@ -94,6 +94,13 @@ async def make_staff(
 def auth_headers(user: StaffUser, auth_method: str = "pwd", **extra: str) -> Dict[str, str]:
     token = create_access_token(user.id, claims=token_claims(user, auth_method))
     return {"Authorization": f"Bearer {token}", **extra}
+
+
+def device_headers(branch: Union[Branch, uuid.UUID], device_id: str = "pos-test-1") -> Dict[str, str]:
+    """X-Device-Token of a tablet linked to `branch` (its device record is made on its first request)."""
+    branch_id = branch.id if isinstance(branch, Branch) else branch
+    token = create_access_token(device_id, claims={"typ": DEVICE_TOKEN_TYPE, "branch_id": str(branch_id)})
+    return {"X-Device-Token": token}
 
 
 def idem(user: StaffUser, key: Optional[str] = None) -> Dict[str, str]:

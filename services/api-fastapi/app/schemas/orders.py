@@ -84,7 +84,8 @@ class OrderItemsAppend(BaseModel):
 
 class OrderCancelRequest(BaseModel):
     version: int
-    reason: Reason
+    # Closing a table is a plain confirm on the POS: the reason is optional and no manager PIN is needed.
+    reason: Optional[Reason] = None
     approver_pin: Optional[Pin] = None
 
 

@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ApiError, auth, session, type Admin, type Role } from './api';
+import { Icon } from './icons';
 import { Field, Modal, ErrorBox } from './ui';
 
 // ------------------------------------------------------------------------------------------------ session state
@@ -163,10 +164,13 @@ export function SignIn() {
 
   return (
     <main className="signin">
+      <div className="brand">
+        <span className="brand-mark"><Icon.logo /></span>
+        <h1 style={{ font: 'inherit' }}>Platform Console<small>Vanox ERP</small></h1>
+      </div>
       <div className="card">
-        <h1>Platform Console</h1>
-        <p className="muted" style={{ margin: '-6px 0 4px' }}>Vanox ERP</p>
-        <p className="muted" style={{ marginTop: 0 }}>{step === 'password' ? 'Sign in to manage subscribers and modules.' : 'Enter the code from your authenticator app.'}</p>
+        <h2>{step === 'password' ? 'Sign in' : 'Two-step verification'}</h2>
+        <p className="muted" style={{ marginTop: 0, marginBottom: 20 }}>{step === 'password' ? 'Manage subscribers, billing and modules.' : 'Enter the 6-digit code from your authenticator app.'}</p>
         <ErrorBox error={error} />
         {step === 'password' ? (
           <form onSubmit={onPassword}>
@@ -194,6 +198,7 @@ export function SignIn() {
           </form>
         )}
       </div>
+      <p className="foot-note">Operator access only. Sensitive actions are recorded in the audit log.</p>
     </main>
   );
 }

@@ -15,7 +15,6 @@ from app.core.audit import record_audit
 from app.core.auth import (
     DEVICE_TOKEN_TYPE,
     CurrentUser,
-    find_staff_by_pin,
     outranks,
     require_branch_access,
     resolve_branch_id,
@@ -36,6 +35,7 @@ from app.core.security import (
     DUMMY_HASH,
     compute_pin_lookup,
     create_access_token,
+    generate_temporary_password,
     get_password_hash,
     get_pin_hash,
     verify_and_update_password,
@@ -48,6 +48,7 @@ from app.models.floor import Branch
 from app.models.organization import Organization
 from app.models.staff import Shift, StaffUser
 from app.schemas.staff import (
+    ChangePasswordRequest,
     DeviceLinkRequest,
     DeviceSetupCode,
     DeviceSetupCodeCreate,
@@ -56,6 +57,7 @@ from app.schemas.staff import (
     PINAuthRequest,
     StaffUserCreate,
     StaffUserUpdate,
+    TemporaryPassword,
     TokenResponse,
 )
 
@@ -71,6 +73,7 @@ def _issue_token(user: StaffUser, auth_method: str) -> TokenResponse:
         branch_id=user.branch_id,
         username=user.username,
         full_name=user.full_name,
+        must_change_password=user.must_change_password,
     )
 
 
@@ -102,45 +105,29 @@ async def _record_failed_login(
 
 
 async def login_with_pin(
-    db: AsyncSession, redis_client: aioredis.Redis, payload: PINAuthRequest, client_ip: str
-) -> TokenResponse:
-    device = payload.device_id or client_ip
-    limiter = LoginRateLimiter(redis_client, scope="pin", key=f"{payload.branch_id}:{device}")
-    await limiter.check()
-
-    if payload.staff_id is not None:
-        return await _login_staff_with_pin(db, redis_client, payload, limiter, device)
-
-    user = await find_staff_by_pin(db, payload.branch_id, payload.pin)
-    if user is None:
-        await _record_failed_login(db, limiter, payload.branch_id, {"method": "pin", "device": device})
-        raise Unauthorized("Invalid PIN")
-
-    await limiter.reset()
-    return await _start_session(db, redis_client, user, "pin")
-
-
-async def _login_staff_with_pin(
-    db: AsyncSession, redis_client: aioredis.Redis, payload: PINAuthRequest,
-    device_limiter: LoginRateLimiter, device: str,
+    db: AsyncSession, redis_client: aioredis.Redis, payload: PINAuthRequest, device: Device
 ) -> TokenResponse:
     """
-    Check the PIN against one chosen person. The lockout follows that person, not the tablet, so
-    switching device ids or tablets does not give an attacker a fresh set of guesses.
+    Check the PIN against the one person picked on a linked tablet. The branch is the device's. Failures count against both
+    the person (so switching tablets gives no fresh guesses) and the device (so one tablet cannot sweep everyone's PINs).
     """
+    branch_id = device.branch_id
+    if payload.branch_id is not None and payload.branch_id != branch_id:
+        raise Unauthorized("This device is not linked to that branch", code="device_not_linked")
+
+    device_limiter = LoginRateLimiter(redis_client, scope="pin", key=f"{branch_id}:{device.device_id}")
     staff_limiter = LoginRateLimiter(redis_client, scope="pin-staff", key=str(payload.staff_id))
+    await device_limiter.check()
     await staff_limiter.check()
 
     user = await db.get(StaffUser, payload.staff_id)
-    usable = (
-        user is not None and user.is_active and user.branch_id == payload.branch_id and user.pin_lookup is not None
-    )
+    usable = user is not None and user.is_active and user.branch_id == branch_id and user.pin_lookup is not None
     if not usable or not verify_pin(payload.pin, user.hashed_pin):
         if not usable:
             verify_pin(payload.pin, DUMMY_HASH)
+        details = {"method": "pin", "device": device.device_id, "staff_id": str(payload.staff_id)}
         await device_limiter.record_failure()
-        details = {"method": "pin", "device": device, "staff_id": str(payload.staff_id)}
-        await _record_failed_login(db, staff_limiter, payload.branch_id, details)
+        await _record_failed_login(db, staff_limiter, branch_id, details)
         raise Unauthorized("Wrong PIN")
 
     await device_limiter.reset()
@@ -265,6 +252,35 @@ async def login_with_password(
         await commit(db)
     await user_limiter.reset()
     return await _start_session(db, redis_client, user, "pwd")
+
+
+async def change_password(
+    db: AsyncSession, redis_client: aioredis.Redis, actor: CurrentUser, payload: ChangePasswordRequest
+) -> TokenResponse:
+    """
+    Replace the signed-in person's password, clearing a temporary-password hold. Every other session of theirs ends and a fresh
+    one is returned. The current password is checked again (rate-limited) so a borrowed session cannot take the account over.
+    """
+    if actor.auth_method != "pwd":
+        raise Forbidden("This action requires a password login", code="password_login_required")
+    limiter = LoginRateLimiter(redis_client, scope="pwd-change", key=str(actor.id))
+    await limiter.check()
+
+    user = await db.get(StaffUser, actor.id, with_for_update=True)
+    current = payload.current_password.get_secret_value()
+    new = payload.new_password.get_secret_value()
+    if user is None or not user.hashed_password or not verify_password(current, user.hashed_password):
+        await limiter.record_failure()
+        raise Unauthorized("Current password is incorrect", code="invalid_current_password")
+    if new == current:
+        raise Conflict("Choose a password different from the current one", code="password_unchanged")
+
+    user.hashed_password = get_password_hash(new)
+    user.must_change_password = False
+    user.token_version += 1
+    await commit(db)
+    await limiter.reset()
+    return _issue_token(user, "pwd")
 
 
 def _check_can_manage(actor: CurrentUser, role: Role, branch_id: Optional[uuid.UUID]) -> None:
@@ -406,6 +422,28 @@ async def reset_pin(db: AsyncSession, actor: CurrentUser, staff_id: uuid.UUID, p
         raise _map_staff_integrity(exc) from exc
     await commit(db)
     return user
+
+
+async def reset_password(
+    db: AsyncSession, redis_client: aioredis.Redis, actor: CurrentUser, staff_id: uuid.UUID
+) -> TemporaryPassword:
+    """
+    Give a staff member who forgot their password a temporary one, shown once. Their sessions end, any sign-in lockout on their
+    username is lifted, and they must choose their own password at the next sign-in. Not for yourself: change it instead.
+    """
+    if staff_id == actor.id:
+        raise Conflict("Change your own password instead", code="use_change_password")
+    user = await _load_managed_staff(db, actor, staff_id)
+    temporary = generate_temporary_password()
+    user.hashed_password = get_password_hash(temporary)
+    user.must_change_password = True
+    user.token_version += 1
+    if user.branch_id is not None:
+        record_audit(db, branch_id=user.branch_id, action=AuditAction.PASSWORD_RESET, actor_id=actor.staff_id,
+                     entity_type="staff", entity_id=user.id, details={"username": user.username})
+    await commit(db)
+    await LoginRateLimiter(redis_client, scope="pwd-user", key=user.username).reset()
+    return TemporaryPassword(staff_id=user.id, username=user.username, temporary_password=temporary)
 
 
 async def revoke_sessions(db: AsyncSession, actor: CurrentUser, staff_id: uuid.UUID) -> StaffUser:

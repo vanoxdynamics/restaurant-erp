@@ -27,11 +27,11 @@ FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
 
 class PINAuthRequest(BaseModel):
     pin: Pin
-    branch_id: uuid.UUID
+    # The person picked on the 'who is working' screen; the PIN is checked against them alone (and locks out per person).
+    staff_id: uuid.UUID
+    # Older clients still send these. The branch and device come from X-Device-Token; a branch_id that differs is refused.
+    branch_id: Optional[uuid.UUID] = None
     device_id: Optional[str] = Field(default=None, max_length=100)
-    # When set, the PIN is checked against this one person (and locks out per person), the way the
-    # POS "who's working" screen signs in. Without it the PIN alone identifies the user (legacy).
-    staff_id: Optional[uuid.UUID] = None
 
 
 class DeviceSetupCodeCreate(BaseModel):
@@ -87,6 +87,13 @@ class TokenResponse(BaseModel):
     branch_id: Optional[uuid.UUID] = None
     username: str
     full_name: str
+    # True while the password is a temporary one: the app must send the person to the change-password screen.
+    must_change_password: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: SecretStr
+    new_password: SecretStr = Field(min_length=10, max_length=128)
 
 
 class StaffUserBase(BaseModel):
@@ -121,9 +128,17 @@ class PinResetRequest(BaseModel):
     pin: Pin
 
 
+class TemporaryPassword(BaseModel):
+    """Shown once. The person must replace it at their next sign-in; their other sessions have ended."""
+    staff_id: uuid.UUID
+    username: str
+    temporary_password: str
+
+
 class StaffUserRead(StaffUserBase):
     id: uuid.UUID
     created_at: datetime
+    must_change_password: bool = False
     model_config = ConfigDict(from_attributes=True)
 
 

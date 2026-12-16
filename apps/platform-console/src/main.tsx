@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+// Inter is bundled with the app: the production CSP only allows fonts from our own origin.
+import '@fontsource-variable/inter/wght.css';
 import { ApiError } from './api';
 import { App } from './App';
 import { AuthProvider, StepUpProvider } from './auth';

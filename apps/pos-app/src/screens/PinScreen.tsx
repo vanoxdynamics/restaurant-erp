@@ -32,7 +32,7 @@ export const PinScreen: React.FC<PinScreenProps> = ({ staff, onBack }) => {
     setBusy(true);
     setError(null);
     try {
-      await signIn(device.branchId, value, device.deviceId, staff.id);
+      await signIn(device.deviceToken, staff.id, value);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Sign-in failed. Try again.');
       setPin('');

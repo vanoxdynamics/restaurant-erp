@@ -52,7 +52,7 @@ export function SubscribersPage() {
       </PageHead>
 
       <div className="filters" role="search">
-        <input className="input grow" type="search" placeholder="Search name, slug or billing email" aria-label="Search subscribers"
+        <input className="input grow" type="search" placeholder="Name, slug or email" aria-label="Search subscribers"
           value={search} onChange={(e) => setSearch(e.target.value)} />
         <select aria-label="Status" value={status} onChange={(e) => setFilter('status', e.target.value)}>
           <option value="">Any status</option>
@@ -130,6 +130,8 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
     billing_term: 'monthly' as BillingTerm, start: 'trial' as 'trial' | 'active', trial_days: '', price_amount: '',
     username: '', full_name: '', password: '', pin: '', branch_code: '', branch_name: 'Main Branch',
   });
+  // On by default: the password you type is temporary and the owner chooses their own at first sign-in.
+  const [requireChange, setRequireChange] = useState(true);
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }));
   const plan = plans.find((p) => p.id === f.plan_id);
   const listPrice = f.billing_term === 'monthly' ? plan?.price_monthly : plan?.price_yearly;
@@ -148,7 +150,8 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
       trial_days: f.start === 'trial' && f.trial_days ? Number(f.trial_days) : undefined, price_amount: f.price_amount || undefined,
       modules: Object.keys(moduleChoices).length ? moduleChoices : undefined,
       owner: { username: f.username.trim(), full_name: f.full_name.trim(), password: f.password, pin: f.pin,
-        branch_code: f.branch_code.trim().toUpperCase(), branch_name: f.branch_name.trim() },
+        branch_code: f.branch_code.trim().toUpperCase(), branch_name: f.branch_name.trim(),
+        require_password_change: requireChange },
     }, key.current),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['organizations'] });
@@ -221,6 +224,10 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
           <Field label="Initial password" hint="At least 10 characters" htmlFor="c-opass"><input id="c-opass" className="input" type="password" required minLength={10} value={f.password} onChange={(e) => set('password', e.target.value)} autoComplete="new-password" /></Field>
           <Field label="Quick-login PIN" hint="4–6 digits" htmlFor="c-opin"><input id="c-opin" className="input" inputMode="numeric" required pattern="\d{4,6}" value={f.pin} onChange={(e) => set('pin', e.target.value)} autoComplete="off" /></Field>
         </div>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '4px 0 12px' }}>
+          <input type="checkbox" checked={requireChange} onChange={(e) => setRequireChange(e.target.checked)} />
+          <span>Owner must choose a new password at first sign-in</span>
+        </label>
 
         <div className="foot">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

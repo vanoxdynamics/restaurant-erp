@@ -510,6 +510,9 @@ export const api = {
   setModule: (id: string, key: string, body: unknown) => request<OrgDetail>('PUT', `/organizations/${id}/modules/${key}`, { body }),
   clearModule: (id: string, key: string, reason: string) =>
     request<OrgDetail>('DELETE', `/organizations/${id}/modules/${key}`, { query: { reason } }),
+  resetOwnerPassword: (id: string, reason: string) =>
+    request<{ staff_id: string; username: string; full_name: string; temporary_password: string }>(
+      'POST', `/organizations/${id}/owner-password-reset`, { body: { reason } }),
   impersonate: (id: string, body: unknown) =>
     request<{ access_token: string; expires_in: number; staff_id: string; username: string }>('POST', `/organizations/${id}/impersonate`, { body }),
 

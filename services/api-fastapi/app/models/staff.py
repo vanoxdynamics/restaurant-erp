@@ -35,6 +35,8 @@ class StaffUser(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     role: Mapped[str] = mapped_column(String(30), default=Role.WAITER.value, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # bump to revoke tokens
+    # A password someone else chose (onboarding) is temporary: until the person sets their own, the API refuses all but the change itself.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
 
 
 class Shift(Base, UUIDPrimaryKeyMixin, TimestampMixin):

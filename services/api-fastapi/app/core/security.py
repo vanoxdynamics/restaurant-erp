@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Union
@@ -35,6 +36,16 @@ def verify_and_update_password(plain_password: str, hashed_password: str) -> tup
 
 def get_password_hash(password: str) -> str:
     return password_hash.hash(password)
+
+
+# Unambiguous characters (no 0/O, 1/l/I) so a temporary password can be read out over the phone.
+TEMP_PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+def generate_temporary_password() -> str:
+    """A one-time password handed to a locked-out person, like `kq7m-x3ra-p9wd` (about 70 bits)."""
+    raw = "".join(secrets.choice(TEMP_PASSWORD_ALPHABET) for _ in range(12))
+    return f"{raw[:4]}-{raw[4:8]}-{raw[8:]}"
 
 
 def verify_pin(plain_pin: str, hashed_pin: str) -> bool:
