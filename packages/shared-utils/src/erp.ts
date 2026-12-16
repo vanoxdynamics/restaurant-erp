@@ -69,12 +69,12 @@ const typeOf = (category?: string | null) => (category && TYPE_NAMES[category] ?
 
 /** "apparel" -> "Dress / footwear shop". */
 export function businessTypeName(category?: string | null): string {
-  return TYPE_NAMES[typeOf(category)];
+  return TYPE_NAMES[typeOf(category)] ?? TYPE_NAMES.restaurant!;
 }
 
 /** One line on what this kind of ERP is for. */
 export function businessTypeSummary(category?: string | null): string {
-  return TYPE_SUMMARIES[typeOf(category)];
+  return TYPE_SUMMARIES[typeOf(category)] ?? TYPE_SUMMARIES.restaurant!;
 }
 
 /** The features a business of this type can have, split into those it has and those its plan does not include. */

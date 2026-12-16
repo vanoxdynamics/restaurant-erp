@@ -80,7 +80,7 @@ describe('a locked business over REST', () => {
 
   test.each([
     ['password sign-in', (api: RestaurantApiClient) => api.login('asha', 'pw')],
-    ['PIN sign-in', (api: RestaurantApiClient) => api.pinLogin('b1', '1234', 'd1', 's1')],
+    ['PIN sign-in', (api: RestaurantApiClient) => api.pinLogin('device', 's1', '1234')],
     ['the roster', (api: RestaurantApiClient) => api.getSignInRoster('device')],
     ["the device's branch", (api: RestaurantApiClient) => api.getDeviceBranch('device')],
     ['the offline lease', (api: RestaurantApiClient) => api.getOfflineLease('device')],
