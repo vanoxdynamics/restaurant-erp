@@ -240,6 +240,7 @@ textarea { min-height: 80px; resize: vertical; }
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23889' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='m10.5 10.5 3 3'/%3E%3C/svg%3E") no-repeat 11px center;
 }
 .segmented { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.field > .segmented { align-self: flex-start; }
 .segmented button {
   border: 0; background: transparent; color: var(--muted); padding: 5px 14px; font: inherit; font-weight: 560; cursor: pointer;
   border-radius: 6px; transition: background .12s, color .12s;
@@ -406,3 +407,17 @@ td > .empty { padding: 48px 20px; }
 .module-pick input { margin-top: 3px; }
 .module-pick input:disabled + span { cursor: default; }
 .module-group { margin: 12px 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+
+/* access card */
+.access { border-left: 4px solid var(--border); }
+.access.good { border-left-color: var(--good); }
+.access.info { border-left-color: var(--info); }
+.access.warn { border-left-color: var(--warn); }
+.access.bad { border-left-color: var(--bad); }
+.access-state { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.access.warn .access-state { color: var(--warn); }
+.access.bad .access-state { color: var(--bad); }
+.access-detail { margin: 4px 0 0; }
+.check { display: flex; align-items: center; gap: 8px; }
+.kv.preview { grid-template-columns: 110px 1fr; }
+.kv.preview dt { color: inherit; }

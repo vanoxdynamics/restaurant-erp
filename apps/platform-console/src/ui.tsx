@@ -146,14 +146,14 @@ export function Modal({ title, lead, onClose, children, wide }: { title: string;
 }
 
 /** A modal asking for a mandatory reason before a sensitive action. */
-export function ReasonDialog({ title, lead, confirm, danger, busy, error, onSubmit, onClose, children }: {
-  title: string; lead?: ReactNode; confirm: string; danger?: boolean; busy?: boolean; error?: unknown;
+export function ReasonDialog({ title, lead, confirm, danger, busy, disabled, wide, error, onSubmit, onClose, children }: {
+  title: string; lead?: ReactNode; confirm: string; danger?: boolean; busy?: boolean; disabled?: boolean; wide?: boolean; error?: unknown;
   onSubmit: (reason: string) => void; onClose: () => void; children?: ReactNode;
 }) {
   const [reason, setReason] = useState('');
-  const valid = reason.trim().length >= 3;
+  const valid = reason.trim().length >= 3 && !disabled;
   return (
-    <Modal title={title} lead={lead} onClose={onClose}>
+    <Modal title={title} lead={lead} onClose={onClose} wide={wide}>
       <form onSubmit={(e) => { e.preventDefault(); if (valid && !busy) onSubmit(reason.trim()); }}>
         <ErrorBox error={error} />
         {children}

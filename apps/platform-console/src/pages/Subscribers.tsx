@@ -1,13 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, newKey, type BillingTerm, type BusinessCategories, type GlobalModule, type Plan } from '../api';
+import { describeAccess, factsOfRow } from '../access';
+import { api, newKey, type AccessStateFilter, type BillingTerm, type BusinessCategories, type GlobalModule, type Plan } from '../api';
 import { useCan } from '../auth';
 import { date, label, money, relativeDays } from '../format';
 import { modulesFor, toggleModule } from '../modules';
 import { Badge, ErrorBox, Field, Loading, Modal, PageHead, Pager, Segmented, useDebounced, useToast } from '../ui';
 
 const PAGE = 25;
+
+const ACCESS_FILTERS: Record<AccessStateFilter, string> = {
+  ending_soon: 'Ending in 7 days', in_grace: 'In grace', locked: 'Locked (subscription ended)', no_end_date: 'No end date',
+};
 
 export function SubscribersPage() {
   const navigate = useNavigate();
@@ -23,20 +28,24 @@ export function SubscribersPage() {
   const planId = params.get('plan_id') ?? '';
   const expiring = params.get('expiring_within_days') ?? '';
   const category = params.get('category') ?? '';
+  const access = params.get('access_state') ?? '';
 
   const plans = useQuery({ queryKey: ['plans'], queryFn: api.plans });
   const categories = useQuery({ queryKey: ['business-categories'], queryFn: api.businessCategories, staleTime: Infinity });
   const modules = useQuery({ queryKey: ['modules'], queryFn: api.modules, enabled: creating });
   const categoryName = (key: string) => categories.data?.categories.find((c) => c.key === key)?.name ?? label(key);
   const list = useQuery({
-    queryKey: ['organizations', { q, status, term, subStatus, planId, expiring, category, offset }],
+    queryKey: ['organizations', { q, status, term, subStatus, planId, expiring, category, access, offset }],
     queryFn: () => api.organizations({
       q: q || undefined, status: status || undefined, term: term || undefined, subscription_status: subStatus || undefined,
-      category: category || undefined,
+      category: category || undefined, access_state: access || undefined,
       plan_id: planId || undefined, expiring_within_days: expiring || undefined, limit: PAGE, offset,
     }),
     placeholderData: (prev) => prev,
   });
+  // Businesses whose subscription ended. While the platform's hard lock is off they are only read-only: say how many it would lock.
+  const ended = useQuery({ queryKey: ['organizations', 'ended'], queryFn: () => api.organizations({ access_state: 'locked', limit: 1 }) });
+  const wouldLock = ended.data?.items[0]?.access === 'read_only' ? ended.data.total : 0;
 
   function setFilter(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -58,6 +67,10 @@ export function SubscribersPage() {
           <option value="">Any status</option>
           {['trial', 'active', 'past_due', 'suspended', 'cancelled'].map((s) => <option key={s} value={s}>{label(s)}</option>)}
         </select>
+        <select aria-label="Access" value={access} onChange={(e) => setFilter('access_state', e.target.value)}>
+          <option value="">Any access</option>
+          {Object.entries(ACCESS_FILTERS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select>
         <select aria-label="Business type" value={category} onChange={(e) => setFilter('category', e.target.value)}>
           <option value="">Any business type</option>
           {categories.data?.categories.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
@@ -78,15 +91,25 @@ export function SubscribersPage() {
         </select>
       </div>
 
+      {wouldLock > 0 && (
+        <div className="alert warn" role="status">
+          {wouldLock === 1 ? '1 business has' : `${wouldLock} businesses have`} no running subscription. They are read-only now and will be locked out once the
+          platform hard lock is switched on.{' '}
+          {access !== 'locked' && <button type="button" className="btn small" onClick={() => setFilter('access_state', 'locked')}>Show them</button>}
+        </div>
+      )}
+
       <ErrorBox error={list.error} />
       {list.isLoading ? <Loading /> : (
         <>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Subscriber</th><th>Type</th><th>Status</th><th>Plan</th><th>Term</th><th>Subscription</th><th>Period ends</th></tr></thead>
+              <thead><tr><th>Subscriber</th><th>Type</th><th>Status</th><th>Plan</th><th>Term</th><th>Subscription</th><th>Access</th><th>Period ends</th></tr></thead>
               <tbody>
-                {list.data?.items.length === 0 && <tr><td colSpan={7}><div className="empty">No subscribers match.</div></td></tr>}
-                {list.data?.items.map((o) => (
+                {list.data?.items.length === 0 && <tr><td colSpan={8}><div className="empty">No subscribers match.</div></td></tr>}
+                {list.data?.items.map((o) => {
+                  const state = describeAccess(factsOfRow(o));
+                  return (
                   <tr key={o.id} className="link" onClick={() => navigate(`/subscribers/${o.id}`)}>
                     <td>
                       <Link to={`/subscribers/${o.id}`} onClick={(e) => e.stopPropagation()}><strong>{o.name}</strong></Link>
@@ -97,9 +120,11 @@ export function SubscribersPage() {
                     <td>{o.plan_code ?? '—'}</td>
                     <td>{o.billing_term ? label(o.billing_term) : '—'}</td>
                     <td><Badge value={o.subscription_status} /></td>
+                    <td title={state.headline}><Badge value={state.badge} tone={state.tone} /></td>
                     <td className="nowrap">{date(o.current_period_end)} <span className="muted">{relativeDays(o.current_period_end)}</span></td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

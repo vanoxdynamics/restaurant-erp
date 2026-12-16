@@ -14,6 +14,8 @@ const BASE = '/api/v1/platform';
 export type Role = 'super_admin' | 'billing' | 'support' | 'read_only';
 export type BillingTerm = 'monthly' | 'yearly';
 export type Effective = 'now' | 'next_renewal';
+export type AccessLevel = 'full' | 'read_only' | 'blocked';
+export type AccessStateFilter = 'ending_soon' | 'in_grace' | 'locked' | 'no_end_date';
 
 export interface Admin {
   id: string;
@@ -39,6 +41,8 @@ export interface Subscription {
   current_period_end: string | null;
   trial_ends_at: string | null;
   grace_until: string | null;
+  /** Null: the platform default (`OrgDetail.default_grace_days`). */
+  grace_days: number | null;
   auto_renew: boolean;
   cancel_at_period_end: boolean;
   pending_billing_term: BillingTerm | null;
@@ -91,7 +95,14 @@ export interface OrgDetail {
   suspension_reason: string | null;
   created_at: string;
   subscription: Subscription | null;
-  access: 'full' | 'read_only' | 'blocked';
+  access: AccessLevel;
+  /** When full access ends (future) or ended (past), grace included; null when it never ends or is not known. */
+  access_ends_at: string | null;
+  /** Why access is not full: `suspended`, `organization_cancelled`, or why the subscription ended. */
+  block_reason: string | null;
+  /** Only while switched off by an operator: the access it would have once enabled. */
+  when_enabled: { access: AccessLevel; access_ends_at: string | null; block_reason: string | null } | null;
+  default_grace_days: number;
   modules: ModuleState[];
   branches: number;
   active_staff: number;
@@ -110,7 +121,23 @@ export interface OrgSummary {
   billing_term: BillingTerm | null;
   subscription_status: string | null;
   current_period_end: string | null;
+  access: AccessLevel;
+  access_ends_at: string | null;
+  block_reason: string | null;
 }
+
+export interface TermAdd {
+  unit: 'days' | 'months';
+  count: number;
+}
+
+/** Exactly one of `ends_at` (with a time zone) and `add`. */
+export type TermBody = ({ ends_at: string } | { add: TermAdd }) & {
+  grace_days?: number | null;
+  auto_renew: boolean;
+  reason: string;
+  version: number;
+};
 
 export interface Page<T> {
   items: T[];
@@ -504,9 +531,11 @@ export const api = {
     request<{ amount_due: string; currency: string; invoice_number: string; credit_applied: string }>('POST', `/organizations/${id}/activate`, { body: { reason }, idempotencyKey: key }),
   previewChange: (id: string, body: unknown) => request<ChangePreview>('POST', `/organizations/${id}/subscription/preview-change`, { body }),
   updateSubscription: (id: string, body: unknown, key: string) =>
-    request<{ subscription: Subscription; change: ChangePreview | null; invoice_number: string | null }>('PUT', `/organizations/${id}/subscription`, { body, idempotencyKey: key }),
-  extend: (id: string, body: unknown, key: string) =>
-    request<Subscription>('POST', `/organizations/${id}/subscription/extend`, { body, idempotencyKey: key }),
+    request<{ subscription: Subscription; change: ChangePreview | null; invoice_number: string | null } | Approval>('PUT', `/organizations/${id}/subscription`, { body, idempotencyKey: key }),
+  setTerm: (id: string, body: TermBody, key: string) =>
+    request<OrgDetail | Approval>('PUT', `/organizations/${id}/subscription/term`, { body, idempotencyKey: key }),
+  makeOpenEnded: (id: string, reason: string, version: number) =>
+    request<OrgDetail | Approval>('POST', `/organizations/${id}/subscription/open-ended`, { body: { reason, version } }),
   setModule: (id: string, key: string, body: unknown) => request<OrgDetail>('PUT', `/organizations/${id}/modules/${key}`, { body }),
   clearModule: (id: string, key: string, reason: string) =>
     request<OrgDetail>('DELETE', `/organizations/${id}/modules/${key}`, { query: { reason } }),

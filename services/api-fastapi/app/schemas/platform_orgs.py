@@ -13,6 +13,7 @@ from app.schemas.common import Pin, Reason
 Slug = Annotated[str, Field(min_length=3, max_length=60)]
 Price = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
 Effective = Literal["now", "next_renewal"]
+AccessStateFilter = Literal["ending_soon", "in_grace", "locked", "no_end_date"]
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$")
 
 
@@ -175,6 +176,9 @@ class OrganizationSummary(BaseModel):
     billing_term: Optional[str]
     subscription_status: Optional[str]
     current_period_end: Optional[datetime]
+    access: str  # these three as in OrganizationDetail
+    access_ends_at: Optional[datetime] = None
+    block_reason: Optional[str] = None
 
 
 class ModuleState(BaseModel):
@@ -184,6 +188,13 @@ class ModuleState(BaseModel):
     enabled: bool  # effective result
     source: str  # core | plan | override | platform_disabled | off
     override: Optional[Dict[str, Any]] = None
+
+
+class AccessWhenEnabled(BaseModel):
+    """The access a switched-off business would have once enabled, from its subscription alone."""
+    access: str
+    access_ends_at: Optional[datetime] = None
+    block_reason: Optional[str] = None
 
 
 class OrganizationDetail(BaseModel):
@@ -206,6 +217,9 @@ class OrganizationDetail(BaseModel):
     access_ends_at: Optional[datetime] = None
     # Why access is not full (suspended, subscription_expired, trial_expired, ...); None while it is.
     block_reason: Optional[str] = None
+    # Only while the operator has the business suspended or cancelled.
+    when_enabled: Optional[AccessWhenEnabled] = None
+    default_grace_days: int  # what a null `subscription.grace_days` means
     modules: List[ModuleState]
     branches: int
     active_staff: int

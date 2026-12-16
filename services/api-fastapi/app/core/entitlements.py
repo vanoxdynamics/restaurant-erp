@@ -164,22 +164,57 @@ def _evaluate_subscription(sub: Subscription, now: datetime) -> _SubscriptionSta
                               block_reason=SUBSCRIPTION_EXPIRED, access_ends_at=grace)
 
 
+def evaluate_access(org_status: str, sub: Optional[Subscription], now: datetime) -> _SubscriptionState:
+    """The whole access rule for one business: the operator's switch first, then its subscription (None: it has none)."""
+    if org_status in (OrgStatus.SUSPENDED.value, OrgStatus.CANCELLED.value):
+        cancelled = org_status == OrgStatus.CANCELLED.value
+        return _SubscriptionState(BLOCKED, org_status, block_reason=ORGANIZATION_CANCELLED if cancelled else SUSPENDED)
+    if sub is None:  # fail closed: never full access
+        return _SubscriptionState(_ended(), "none", block_reason=NO_SUBSCRIPTION)
+    return _evaluate_subscription(sub, now)
+
+
+# What an operator looks for in the subscriber list.
+ENDING_SOON, IN_GRACE, LOCKED, NO_END_DATE = "ending_soon", "in_grace", "locked", "no_end_date"
+ENDING_SOON_DAYS = 7
+
+
+def in_access_state(wanted: str, state: _SubscriptionState, now: datetime) -> bool:
+    """
+    Whether an evaluated business belongs in one of the operator's views. `locked` means its subscription ended, so it
+    also lists the businesses that are only read-only while SUBSCRIPTION_HARD_LOCK is off (they would be locked with it on);
+    a suspended business is not in it, since it is the operator's switch and not the subscription that keeps it out.
+    """
+    if wanted == LOCKED:
+        return state.block_reason is not None and state.block_reason not in ORGANIZATION_REASONS
+    if state.access != FULL:
+        return False
+    if wanted == IN_GRACE:
+        return state.grace_until is not None
+    if wanted == NO_END_DATE:
+        return state.access_ends_at is None
+    if wanted == ENDING_SOON:  # change_at is the end of the period (or trial) until that has passed
+        return state.grace_until is None and state.change_at is not None and state.change_at <= now + timedelta(days=ENDING_SOON_DAYS)
+    raise ValueError(f"unknown access state {wanted!r}")
+
+
 async def compute_entitlements(db: AsyncSession, org_id: uuid.UUID) -> Entitlements:
     now = _now()
     org = await db.get(Organization, org_id)
     if org is None or org.status in (OrgStatus.SUSPENDED.value, OrgStatus.CANCELLED.value):
-        cancelled = org is not None and org.status == OrgStatus.CANCELLED.value
+        org_status = org.status if org else OrgStatus.SUSPENDED.value
         return Entitlements(
-            organization_id=str(org_id), org_status=org.status if org else OrgStatus.SUSPENDED.value,
-            access=BLOCKED, modules=frozenset(), block_reason=ORGANIZATION_CANCELLED if cancelled else SUSPENDED,
+            organization_id=str(org_id), org_status=org_status, access=BLOCKED, modules=frozenset(),
+            block_reason=evaluate_access(org_status, None, now).block_reason,
         )
     business = {"category": org.category, "settings": effective_settings(org.category, org.settings)}
 
     sub = await db.scalar(select(Subscription).where(Subscription.organization_id == org_id))
-    if sub is None:  # no subscription on record: fail closed (core modules only, never full access)
+    state = evaluate_access(org.status, sub, now)
+    if sub is None:  # no subscription on record: core modules only
         return Entitlements(
-            organization_id=str(org_id), org_status=org.status, access=_ended(), modules=core_modules_for(org.category),
-            block_reason=NO_SUBSCRIPTION, **business,
+            organization_id=str(org_id), org_status=org.status, access=state.access, modules=core_modules_for(org.category),
+            block_reason=state.block_reason, **business,
         )
 
     plan = await db.get(Plan, sub.plan_id)
@@ -201,7 +236,6 @@ async def compute_entitlements(db: AsyncSession, org_id: uuid.UUID) -> Entitleme
     # modules of its own type, whatever its plan or overrides list.
     modules = resolve_dependencies(((frozenset(enabled) - killed) | core_modules_for(org.category)) & modules_for(org.category))
 
-    state = _evaluate_subscription(sub, now)
     return Entitlements(
         organization_id=str(org_id),
         org_status=org.status,

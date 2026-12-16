@@ -1,20 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { currentEnd, days, describeAccess, explainRefusal, factsOf, graceDays, isStale, shortens } from '../access';
 import { api, isApproval, newKey, type BillingTerm, type ChangePreview, type Effective, type ModuleState, type OrgDetail, type Plan, type SettingKey } from '../api';
 import { useCan } from '../auth';
 import { date, label, localToIso, money, relativeDays } from '../format';
+import { AccessCard, PENDING_TOAST, RemoveEndDateDialog, SetDurationDialog, ShorteningNote, SwitchDialog, useRefresh, type AccessDialog } from './access';
 import { InvoiceTable } from './invoices';
 import { Icon } from '../icons';
 import { Badge, CopyButton, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Segmented, Switch, useToast } from '../ui';
 
-type Dialog = null | 'suspend' | 'reinstate' | 'cancel' | 'activate' | 'extend' | 'change' | 'impersonate' | 'ownerPassword' | 'profile' | 'business'
+type Dialog = null | AccessDialog | 'cancel' | 'activate' | 'change' | 'impersonate' | 'ownerPassword' | 'profile' | 'business'
   | { module: ModuleState; enable: boolean };
 
 export function SubscriberDetailPage() {
   const { id = '' } = useParams();
   const can = useCan();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const close = useCallback(() => setDialog(null), []); // stable, so a background reload does not move the focus in an open dialog
   const { data: org, error, isLoading } = useQuery({ queryKey: ['organization', id], queryFn: () => api.organization(id) });
   const categories = useQuery({ queryKey: ['business-categories'], queryFn: api.businessCategories, staleTime: Infinity });
   if (isLoading) return <Loading />;
@@ -23,29 +26,19 @@ export function SubscriberDetailPage() {
   const sub = org.subscription;
   const suspended = org.status === 'suspended';
   const canActivate = !!sub && (sub.status === 'trialing' || sub.status === 'expired' || sub.status === 'cancelled' || sub.status === 'paused');
-  const close = () => setDialog(null);
 
   return (
     <>
       <p style={{ margin: '0 0 10px' }}><Link className="back" to="/subscribers"><Icon.back />Subscribers</Link></p>
-      <PageHead title={org.name} sub={<span className="actions"><code>{org.slug}</code><Badge value={org.status} /><Badge value={org.access} /></span>}>
+      <PageHead title={org.name} sub={<span className="actions"><code>{org.slug}</code><Badge value={org.status} /></span>}>
         {can.manageBilling && !suspended && canActivate && <button className="btn primary" onClick={() => setDialog('activate')}>Start paid period</button>}
-        {can.manageBilling && !suspended && <button className="btn danger" onClick={() => setDialog('suspend')}>Suspend</button>}
-        {can.manageBilling && suspended && <button className="btn primary" onClick={() => setDialog('reinstate')}>Reinstate</button>}
         {can.impersonate && <button className="btn" onClick={() => setDialog('impersonate')}>View as owner</button>}
         {can.impersonate && <button className="btn" onClick={() => setDialog('ownerPassword')}>Reset owner password</button>}
       </PageHead>
 
-      {suspended && (
-        <div className="alert error" role="status">
-          Suspended {date(org.suspended_at, true)}: {org.suspension_reason}. All sessions were revoked and nothing works until it is reinstated.
-        </div>
-      )}
-      {org.access === 'read_only' && !suspended && (
-        <div className="alert warn" role="status">This subscription is not active, so the subscriber can read data but not change it.</div>
-      )}
+      <AccessCard org={org} onOpen={setDialog} />
 
-      <div className="grid cols-2">
+      <div className="grid cols-2" style={{ margin: '16px 0' }}>
         <section className="card">
           <div className="card-head">
             <h2>Business</h2>
@@ -77,7 +70,6 @@ export function SubscriberDetailPage() {
             <h2>Subscription</h2>
             <span className="actions">
               {can.manageBilling && sub && <button className="btn small" onClick={() => setDialog('change')}>Change plan / term</button>}
-              {can.manageBilling && sub?.current_period_end && <button className="btn small" onClick={() => setDialog('extend')}>Extend</button>}
             </span>
           </div>
           {!sub ? <div className="empty">No subscription on record.</div> : (
@@ -87,6 +79,7 @@ export function SubscriberDetailPage() {
               <dt>Status</dt><dd><Badge value={sub.effective_status ?? sub.status} />{sub.cancel_at_period_end && <> <Badge value="cancels at period end" tone="warn" /></>}</dd>
               <dt>Current period</dt><dd>{date(sub.current_period_start)} → {date(sub.current_period_end)} <span className="muted">{relativeDays(sub.current_period_end)}</span></dd>
               {sub.trial_ends_at && <><dt>Trial ends</dt><dd>{date(sub.trial_ends_at)} <span className="muted">{relativeDays(sub.trial_ends_at)}</span></dd></>}
+              {sub.status !== 'trialing' && <><dt>Grace</dt><dd>{days(graceDays(org))}{sub.grace_days === null && <span className="muted"> (platform default)</span>}</dd></>}
               <dt>Auto-renew</dt><dd>{sub.auto_renew ? 'On' : 'Off'}</dd>
               {Number(sub.credit_balance) > 0 && <><dt>Account credit</dt><dd>{money(sub.credit_balance, sub.currency)} <span className="muted">applied to the next invoice</span></dd></>}
               {sub.pending_billing_term && (
@@ -100,7 +93,7 @@ export function SubscriberDetailPage() {
         </section>
       </div>
 
-      <ModulesCard org={org} blocked={org.access === 'blocked'} canEdit={can.manageBilling} onToggle={(m, enable) => setDialog({ module: m, enable })} />
+      <ModulesCard org={org} blocked={org.access === 'blocked' ? describeAccess(factsOf(org)).badge : null} canEdit={can.manageBilling} onToggle={(m, enable) => setDialog({ module: m, enable })} />
 
       <InvoicesCard org={org} canIssue={can.manageBilling && !!sub?.current_period_end && sub.status !== 'trialing'} />
 
@@ -118,11 +111,11 @@ export function SubscriberDetailPage() {
         )}
       </section>
 
-      {dialog === 'suspend' && <LifecycleDialog org={org} kind="suspend" onClose={close} />}
-      {dialog === 'reinstate' && <LifecycleDialog org={org} kind="reinstate" onClose={close} />}
+      {(dialog === 'suspend' || dialog === 'reinstate') && <SwitchDialog org={org} kind={dialog} onClose={close} onSetDuration={() => setDialog('term')} />}
+      {dialog === 'term' && sub && <SetDurationDialog org={org} onClose={close} />}
+      {dialog === 'open-ended' && sub && <RemoveEndDateDialog org={org} onClose={close} />}
       {dialog === 'cancel' && <CancelDialog org={org} onClose={close} />}
       {dialog === 'activate' && <ActivateDialog org={org} onClose={close} />}
-      {dialog === 'extend' && sub && <ExtendDialog org={org} onClose={close} />}
       {dialog === 'change' && sub && <ChangeDialog org={org} onClose={close} />}
       {dialog === 'impersonate' && <ImpersonateDialog org={org} onClose={close} />}
       {dialog === 'ownerPassword' && <OwnerPasswordDialog org={org} onClose={close} />}
@@ -161,19 +154,11 @@ function describeEvent(d: Record<string, unknown>): string {
   const parts: string[] = [];
   if (d.reason) parts.push(String(d.reason));
   if (d.module) parts.push(`${d.module}: ${d.enabled ? 'on' : 'off'}`);
-  if (d.to && typeof d.to === 'string' && d.to.length < 20) parts.push(`→ ${d.to}`);
+  if (typeof d.to === 'string' && /^\d{4}-\d\d-\d\dT/.test(d.to)) parts.push(`→ ${date(d.to)}`);
+  else if (d.to && typeof d.to === 'string' && d.to.length < 20) parts.push(`→ ${d.to}`);
   if (d.days) parts.push(`+${d.days} days`);
   if (d.amount_due) parts.push(`due ${d.amount_due}`);
   return parts.join(' · ');
-}
-
-function useRefresh(id: string) {
-  const qc = useQueryClient();
-  return () => Promise.all([
-    qc.invalidateQueries({ queryKey: ['organization', id] }),
-    qc.invalidateQueries({ queryKey: ['organizations'] }),
-    qc.invalidateQueries({ queryKey: ['dashboard'] }),
-  ]);
 }
 
 // ------------------------------------------------------------------------------------------------ modules
@@ -187,7 +172,7 @@ const SOURCE: Record<string, { text: string; tone: string }> = {
   dependency_missing: { text: 'Missing a required module', tone: 'warn' },
 };
 
-function ModulesCard({ org, blocked, canEdit, onToggle }: { org: OrgDetail; blocked: boolean; canEdit: boolean; onToggle: (m: ModuleState, enable: boolean) => void }) {
+function ModulesCard({ org, blocked, canEdit, onToggle }: { org: OrgDetail; blocked: string | null; canEdit: boolean; onToggle: (m: ModuleState, enable: boolean) => void }) {
   const toast = useToast();
   const refresh = useRefresh(org.id);
   const clear = useMutation({
@@ -204,12 +189,12 @@ function ModulesCard({ org, blocked, canEdit, onToggle }: { org: OrgDetail; bloc
           <tbody>
             {org.modules.map((m) => {
               const src = SOURCE[m.source] ?? { text: label(m.source), tone: '' };
-              const locked = m.is_core || m.source === 'platform_disabled' || blocked;
+              const locked = m.is_core || m.source === 'platform_disabled' || blocked !== null;
               return (
                 <tr key={m.key}>
                   <td><strong>{m.name}</strong><div className="muted mono">{m.key}</div></td>
-                  <td>{blocked ? <Badge value="suspended" tone="bad" /> : <Badge value={m.enabled ? 'enabled' : 'disabled'} tone={m.enabled ? 'good' : 'bad'} />}</td>
-                  <td>{blocked ? <span className="muted">Organization suspended</span> : <Badge value={src.text} tone={src.tone} />}</td>
+                  <td>{blocked ? <Badge value={blocked} tone="bad" /> : <Badge value={m.enabled ? 'enabled' : 'disabled'} tone={m.enabled ? 'good' : 'bad'} />}</td>
+                  <td>{blocked ? <span className="muted">No access</span> : <Badge value={src.text} tone={src.tone} />}</td>
                   <td>
                     {m.override ? (
                       <>
@@ -253,22 +238,6 @@ function ModuleDialog({ org, module: m, enable, onClose }: { org: OrgDetail; mod
 
 // ------------------------------------------------------------------------------------------------ lifecycle
 
-function LifecycleDialog({ org, kind, onClose }: { org: OrgDetail; kind: 'suspend' | 'reinstate'; onClose: () => void }) {
-  const toast = useToast();
-  const refresh = useRefresh(org.id);
-  const run = useMutation({
-    mutationFn: (reason: string) => (kind === 'suspend' ? api.suspend(org.id, reason) : api.reinstate(org.id, reason)),
-    onSuccess: async () => { await refresh(); toast(kind === 'suspend' ? `${org.name} suspended` : `${org.name} reinstated`); onClose(); },
-  });
-  return kind === 'suspend' ? (
-    <ReasonDialog title={`Suspend ${org.name}?`} danger confirm="Suspend now" busy={run.isPending} error={run.error} onClose={onClose} onSubmit={(r) => run.mutate(r)}
-      lead="Every staff session is revoked and open connections are closed right away. Nothing works until you reinstate." />
-  ) : (
-    <ReasonDialog title={`Reinstate ${org.name}?`} confirm="Reinstate" busy={run.isPending} error={run.error} onClose={onClose} onSubmit={(r) => run.mutate(r)}
-      lead="Staff can sign in again. They will need to log in, because their sessions were revoked." />
-  );
-}
-
 function CancelDialog({ org, onClose }: { org: OrgDetail; onClose: () => void }) {
   const toast = useToast();
   const refresh = useRefresh(org.id);
@@ -278,7 +247,7 @@ function CancelDialog({ org, onClose }: { org: OrgDetail; onClose: () => void })
     mutationFn: (reason: string) => api.cancel(org.id, reason, atEnd),
     onSuccess: async (r) => {
       await refresh();
-      toast(isApproval(r) ? 'Sent for approval: a second super admin must approve the immediate cancellation' : 'Subscription cancelled');
+      toast(isApproval(r) ? PENDING_TOAST : 'Subscription cancelled');
       onClose();
     },
   });
@@ -287,7 +256,7 @@ function CancelDialog({ org, onClose }: { org: OrgDetail; onClose: () => void })
       <Segmented name="When" value={atEnd ? 'end' : 'now'} onChange={(v) => setAtEnd(v === 'end')}
         options={[{ value: 'end', label: 'At period end' }, { value: 'now', label: 'Immediately' }]} />
       <p className="muted">
-        {atEnd ? `Access continues until ${date(end)}, then becomes read-only. Auto-renew is switched off.` : 'The subscriber becomes read-only right now. Data stays viewable.'}
+        {atEnd ? `Full access continues until ${date(end)}, then ends without grace. Auto-renew is switched off.` : 'Full access ends right now.'}
       </p>
     </ReasonDialog>
   );
@@ -305,25 +274,6 @@ function ActivateDialog({ org, onClose }: { org: OrgDetail; onClose: () => void 
   return (
     <ReasonDialog title="Start a paid period" confirm="Start now" busy={run.isPending} error={run.error} onClose={onClose} onSubmit={(r) => run.mutate(r)}
       lead={`Starts a ${sub.billing_term} period today at ${money(sub.price_amount, sub.currency)}. Record how the payment was received in the reason.`} />
-  );
-}
-
-function ExtendDialog({ org, onClose }: { org: OrgDetail; onClose: () => void }) {
-  const toast = useToast();
-  const refresh = useRefresh(org.id);
-  const key = useRef(newKey());
-  const [days, setDays] = useState('7');
-  const run = useMutation({
-    mutationFn: (reason: string) => api.extend(org.id, { days: Number(days), reason, version: org.subscription!.version }, key.current),
-    onSuccess: async () => { await refresh(); toast(`Extended by ${days} days`); onClose(); },
-  });
-  return (
-    <ReasonDialog title="Extend current period" confirm="Extend" busy={run.isPending} error={run.error} onClose={onClose} onSubmit={(r) => run.mutate(r)}
-      lead={`Adds days to the period ending ${date(org.subscription!.current_period_end)}. This also restores access if the subscription had lapsed.`}>
-      <Field label="Days to add" htmlFor="ext-days">
-        <input id="ext-days" className="input" type="number" min={1} max={366} value={days} onChange={(e) => setDays(e.target.value)} required />
-      </Field>
-    </ReasonDialog>
   );
 }
 
@@ -437,17 +387,22 @@ function ChangeDialog({ org, onClose }: { org: OrgDetail; onClose: () => void })
     mutationFn: () => api.updateSubscription(org.id, { ...body, reason: reason.trim(), version: sub.version }, key.current),
     onSuccess: async (r) => {
       await refresh();
-      toast(r.invoice_number ? `Updated. Invoice ${r.invoice_number} for ${money(r.change?.amount_due_now, sub.currency)}` : 'Subscription updated');
+      if (isApproval(r)) toast(PENDING_TOAST);
+      else toast(r.invoice_number ? `Updated. Invoice ${r.invoice_number} for ${money(r.change?.amount_due_now, sub.currency)}` : 'Subscription updated');
       onClose();
     },
+    onError: (e) => { if (isStale(e)) void refresh(); },
   });
+  // A change effective now restarts a paid period from today, which can end access earlier (yearly to monthly, say).
+  const shorter = changed && preview.data?.effective === 'now' && sub.status !== 'trialing'
+    && shortens(sub, new Date(preview.data.new_period_end), sub.grace_days, org.default_grace_days);
   const plan = plans.data?.find((p) => p.id === planId);
   const listPrice = term === 'monthly' ? plan?.price_monthly : plan?.price_yearly;
 
   return (
     <Modal title="Change plan or billing term" lead={`${org.name} is on ${sub.plan_code}, billed ${sub.billing_term}.`} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); apply.mutate(); }}>
-        <ErrorBox error={apply.error} />
+        <ErrorBox error={explainRefusal(apply.error)} />
         <div className="row">
           <div className="field">
             <span className="label">Billing term</span>
@@ -471,13 +426,14 @@ function ChangeDialog({ org, onClose }: { org: OrgDetail; onClose: () => void })
         </div>
 
         {changed && <PreviewPanel preview={preview.data} loading={preview.isFetching} error={preview.error} currency={sub.currency} />}
+        {shorter && <div className="alert error" role="status"><ShorteningNote first={currentEnd(sub) === null} /></div>}
 
         <Field label="Reason" hint="Recorded in the audit log and the subscriber's history." htmlFor="ch-reason">
           <textarea id="ch-reason" value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={500} />
         </Field>
         <div className="foot">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={!changed || reason.trim().length < 3 || apply.isPending || preview.isError}>
+          <button type="submit" className={`btn ${shorter ? 'danger' : 'primary'}`} disabled={!changed || reason.trim().length < 3 || apply.isPending || preview.isError}>
             {apply.isPending ? 'Applying…' : 'Apply change'}
           </button>
         </div>

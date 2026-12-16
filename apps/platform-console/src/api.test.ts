@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, readCookie, refreshSession, request, session, toApiError } from './api';
+import { ApiError, api, isApproval, readCookie, refreshSession, request, session, toApiError } from './api';
 import { date, money, relativeDays } from './format';
 
 function json(body: unknown, status = 200) {
@@ -141,5 +141,27 @@ describe('request', () => {
     await api.clearModule('o1', 'analytics', 'resolved');
     expect(calls()[1]!.url).toContain('/organizations/o1/modules/analytics?reason=resolved');
     expect(calls()[1]!.init.method).toBe('DELETE');
+  });
+
+  it('sets a term: re-authenticates, keeps the idempotency key on the retry, and recognises a pending approval', async () => {
+    session.setStepUpHandler(vi.fn().mockResolvedValue(undefined));
+    const approval = { id: 'a1', action: 'subscription.shorten_term', requested_by: 'a@b.c', expires_at: '2027-01-01T00:00:00Z', status: 'pending' };
+    fetchMock.mockResolvedValueOnce(apiError(403, 'step_up_required')).mockResolvedValueOnce(json(approval, 202));
+    const body = { ends_at: '2027-06-30T18:29:59.000Z', grace_days: 3, auto_renew: false, reason: 'agreed', version: 4 };
+    const result = await api.setTerm('o1', body, 'term-key-1');
+    expect(isApproval(result)).toBe(true);
+    const sent = calls();
+    expect(sent).toHaveLength(2);
+    for (const { url, init } of sent) {
+      expect([init.method, url]).toEqual(['PUT', 'http://console.test/api/v1/platform/organizations/o1/subscription/term']);
+      expect(init.headers).toMatchObject({ 'X-Idempotency-Key': 'term-key-1' });
+      expect(JSON.parse(String(init.body))).toEqual(body);
+    }
+    expect(isApproval({ id: 'o1', access: 'full', subscription: null })).toBe(false);
+
+    fetchMock.mockResolvedValueOnce(json({ id: 'o1' }));
+    await api.makeOpenEnded('o1', 'partner', 5);
+    expect(calls()[2]!.url).toContain('/organizations/o1/subscription/open-ended');
+    expect(JSON.parse(String(calls()[2]!.init.body))).toEqual({ reason: 'partner', version: 5 });
   });
 });
