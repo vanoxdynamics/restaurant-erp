@@ -4,12 +4,11 @@ import { Button, colors, fonts, radii, spacing, typography } from '@repo/shared-
 import { ApiError, RosterEntry, useSignInRoster } from '@repo/api-client';
 import { roleLabel } from '@repo/shared-utils';
 import { rememberCategory, useBusiness } from '../business';
-import { useDeviceStore } from '../stores/deviceStore';
+import { rosterCacheKey, useDeviceStore } from '../stores/deviceStore';
 import { storage } from '../stores/storage';
 
 /** After this long without an answer the screen offers a retry instead of only spinning. */
 const SLOW_MS = 6000;
-const cacheKey = (branchId: string) => `pos_roster_${branchId}`;
 
 const initials = (name: string) =>
   name
@@ -38,7 +37,7 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
   const [slow, setSlow] = useState(false);
 
   useEffect(() => {
-    void storage.get<RosterEntry[]>(cacheKey(device.branchId)).then(setCached);
+    void storage.get<RosterEntry[]>(rosterCacheKey(device.branchId)).then(setCached);
   }, [device.branchId]);
 
   // Each time the list is loaded (this screen opens, or after a sign-out), pick up a branch rename made in the admin app.
@@ -47,7 +46,7 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
   }, [roster.dataUpdatedAt, refreshBranch]);
 
   useEffect(() => {
-    if (roster.data) void storage.trySet(cacheKey(device.branchId), roster.data);
+    if (roster.data) void storage.trySet(rosterCacheKey(device.branchId), roster.data);
   }, [roster.data, device.branchId]);
 
   useEffect(() => {

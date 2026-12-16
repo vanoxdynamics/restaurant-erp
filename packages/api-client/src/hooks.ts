@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { StaffRole, KitchenStation } from '@repo/shared-utils';
-import { ApiError, apiClient } from './client';
+import { AccessBlockedError, ApiError, apiClient } from './client';
 import {
   Bill,
   BoardTicket,
@@ -61,7 +61,8 @@ export const QUERY_KEYS = {
 
 /**
  * Who can sign in on this tablet. Re-fetched each time the picker is shown so new hires appear. A slow or dropped connection is
- * retried a few times on its own; a refused device token (401) is not, since only linking the tablet again fixes that.
+ * retried a few times on its own; a refused device token (401) is not, since only linking the tablet again fixes that, and nor is
+ * a locked business.
  */
 export function useSignInRoster(deviceToken: string | undefined) {
   return useQuery<RosterEntry[]>({
@@ -69,7 +70,8 @@ export function useSignInRoster(deviceToken: string | undefined) {
     queryFn: () => apiClient.getSignInRoster(deviceToken!),
     enabled: !!deviceToken,
     staleTime: 0,
-    retry: (failures, error) => !(error instanceof ApiError && error.status === 401) && failures < 3,
+    retry: (failures, error) =>
+      !(error instanceof AccessBlockedError) && !(error instanceof ApiError && error.status === 401) && failures < 3,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 5000),
   });
 }

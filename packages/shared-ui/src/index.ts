@@ -8,3 +8,4 @@ export * from './Modal';
 export * from './Input';
 export * from './Switch';
 export * from './SectionHeader';
+export * from './AccessLockScreen';

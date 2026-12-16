@@ -4,6 +4,9 @@ import { storage } from './storage';
 
 const DEVICE_KEY = 'restaurant_pos_device';
 
+/** Where this device keeps the last staff list it loaded, shown while a fresh one loads or the network is down. */
+export const rosterCacheKey = (branchId: string) => `pos_roster_${branchId}`;
+
 export interface DeviceConfig {
   deviceId: string;
   branchId: string;

@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
-import { Button, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
-import { ApiError } from '@repo/api-client';
+import { AccessLockScreen, Button, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
+import { AccessBlockedError, ApiError } from '@repo/api-client';
 import { useAuthStore } from '../stores/authStore';
 
 export const SignInScreen: React.FC = () => {
   const login = useAuthStore((s) => s.login);
-  const [username, setUsername] = useState('');
+  const { blocked, blockedUsername, dismissBlocked } = useAuthStore();
+  // After a lock in the middle of a session the name is known; only the password has to be typed again.
+  const [username, setUsername] = useState(blockedUsername);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   const canSubmit = username.trim().length > 0 && password.length > 0 && !submitting;
 
@@ -20,11 +23,53 @@ export const SignInScreen: React.FC = () => {
     try {
       await login(username, password);
     } catch (e) {
+      // A locked business replaces this form with the lock screen, which says why.
+      if (e instanceof AccessBlockedError) return setNote(null);
       setError(e instanceof ApiError ? e.message : 'Sign-in failed. Try again.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  // "Try again" on the lock screen. Refused at sign-in: the same name and password are tried again. Locked in the middle of a
+  // session: there is no session left to ask with, so it goes to the sign-in form.
+  const tryAgain = async () => {
+    if (!canSubmit) return dismissBlocked();
+    setSubmitting(true);
+    setNote(null);
+    try {
+      await login(username, password);
+    } catch (e) {
+      if (e instanceof AccessBlockedError) return setNote('Checked just now: still locked.');
+      const message = e instanceof ApiError ? e.message : 'Could not check. Try again.';
+      if (e instanceof ApiError && e.status === 0) return setNote(message);
+      // No longer about the lock (the password changed meanwhile, say): the form shows it.
+      setError(message);
+      dismissBlocked();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const signOut = () => {
+    setUsername('');
+    setPassword('');
+    setNote(null);
+    dismissBlocked();
+  };
+
+  if (blocked) {
+    return (
+      <AccessLockScreen
+        message={blocked.message}
+        supportContact={blocked.supportContact}
+        note={note}
+        checking={submitting}
+        onTryAgain={() => void tryAgain()}
+        onSignOut={signOut}
+      />
+    );
+  }
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
