@@ -22,6 +22,15 @@ Every API route requires `Authorization: Bearer <token>` except the two login ro
 
 Both are rate limited (5 failures → 5-minute lockout, `429` with `Retry-After`); PIN failures count per person and per tablet.
 
+Ending sessions:
+
+- `POST /api/v1/staff/auth/logout` — signs out the session whose bearer token is sent: that token stops working at once (REST
+  and live sockets), the person's other sessions carry on. Always `204`, also with no or an invalid token, and it works for a
+  locked business or a temporary-password hold.
+- `POST /staff/{id}/revoke-sessions` (managers) ends every session of a person. So do deactivating them, changing their role
+  or branch, resetting their password, and resetting their PIN (except your own PIN, which keeps your session).
+- An open WebSocket is re-checked at every server ping and closes with `4401` once its session has ended.
+
 A forgotten password: an owner (or a manager, for lower roles) calls `POST /staff/{id}/reset-password`, and a locked-out owner
 is reset from the platform console (`POST /platform/organizations/{id}/owner-password-reset`, support or super admin with a
 fresh step-up). Either returns a temporary password once, ends the person's sessions and lifts their username lockout. A

@@ -3,11 +3,14 @@ from typing import List, Optional, Union
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import (
-    CurrentUser, get_current_user, get_current_user_pending_change, require_device, require_roles, require_roles_by_module, resolve_branch_id,
+    CurrentUser, bearer, get_current_user, get_current_user_pending_change, require_device, require_roles, require_roles_by_module,
+    resolve_branch_id, revoke_session_token,
 )
+from app.core.security import decode_access_token
 from app.core.database import get_db
 from app.core.enums import Role, ShiftStatus
 from app.core.errors import Forbidden, NotFound
@@ -128,6 +131,21 @@ async def login_with_password(
     return await service.login_with_password(db, redis_client, payload, _client_ip(request))
 
 
+@router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
+    redis_client: aioredis.Redis = Depends(get_redis),
+):
+    """
+    Sign out: this session's token stops working now, not at its expiry. The person's other sessions (another tablet, the admin
+    app) carry on; use revoke-sessions to end those. Always 204, also for a missing or already-invalid token, and it needs no
+    active business or account, so signing out always works.
+    """
+    payload = decode_access_token(creds.credentials) if creds else None
+    if payload is not None and payload.get("typ") is None:
+        await revoke_session_token(redis_client, payload)
+
+
 @router.post("/auth/change-password", response_model=TokenResponse)
 async def change_password(
     payload: ChangePasswordRequest,
@@ -189,7 +207,10 @@ async def reset_pin(
     user: CurrentUser = Depends(managers),
     db: AsyncSession = Depends(get_db),
 ):
-    """Set a new login PIN for a staff member."""
+    """
+    Set a new login PIN for a staff member. Their sessions end (a reset usually means the old PIN got out), except when you reset
+    your own: you are signed in with your password, and ending that session would sign you out mid-change.
+    """
     return await service.reset_pin(db, user, staff_id, payload.pin)
 
 

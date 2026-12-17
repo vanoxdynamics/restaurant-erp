@@ -700,6 +700,22 @@ export class RestaurantApiClient {
     this.token = token;
   }
 
+  /**
+   * Sign out: forget the session here at once, and tell the server so the token stops working now rather than at its expiry.
+   * Never throws and never waits: signing out (or locking the till) must work offline. Safe from an `onUnauthorized` handler,
+   * since the call cannot trigger that handler again. The person's other sessions carry on.
+   */
+  logout(): void {
+    const token = this.token;
+    this.token = undefined;
+    if (!token) return;
+    this.request('POST', '/staff/auth/logout', {
+      anonymous: true,
+      headers: { Authorization: `Bearer ${token}` },
+      timeoutMs: 5000,
+    }).catch(() => undefined);
+  }
+
   /** Tells the app its business is locked. Requests do this themselves; the realtime client calls it for a revoked stream. */
   reportAccessBlocked(error: AccessBlockedError) {
     this.onAccessBlocked?.(error);

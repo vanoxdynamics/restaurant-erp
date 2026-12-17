@@ -68,6 +68,44 @@ async def test_ping_pong_and_no_echo(ws_app, branch, waiter):
         assert ws.receive_json() == {"type": "pong"}
 
 
+def _next_non_ping(ws):
+    while True:
+        seen = ws.receive_json()
+        if seen != {"type": "ping"}:
+            return seen
+
+
+async def test_an_open_socket_closes_once_the_person_is_revoked(ws_app, db, branch, waiter, monkeypatch):
+    """Deactivating or revoking someone also stops their live data, at the next ping."""
+    monkeypatch.setattr(realtime_router, "PING_INTERVAL_SECONDS", 0.3)
+    with ws_app.websocket_connect(f"/ws/branches/{branch.id}/orders") as ws:
+        _auth(ws, waiter)
+        assert ws.receive_json()["type"] == "ready"
+        assert ws.receive_json() == {"type": "ping"}
+        waiter.token_version += 1
+        await db.commit()
+        with pytest.raises(WebSocketDisconnect) as exc:
+            _next_non_ping(ws)
+    assert exc.value.code == 4401  # a session ending is not a business lock: no access.revoked
+
+
+async def test_signing_out_closes_that_sessions_socket(ws_app, branch, waiter, monkeypatch):
+    monkeypatch.setattr(realtime_router, "PING_INTERVAL_SECONDS", 0.3)
+    token = auth_headers(waiter)["Authorization"].split()[1]
+    with ws_app.websocket_connect(f"/ws/branches/{branch.id}/orders") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        assert ws.receive_json()["type"] == "ready"
+        assert ws_app.post("/api/v1/staff/auth/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 204
+        with pytest.raises(WebSocketDisconnect) as exc:
+            _next_non_ping(ws)
+    assert exc.value.code == 4401
+    with ws_app.websocket_connect(f"/ws/branches/{branch.id}/orders") as ws:  # and the token cannot open a new one
+        ws.send_json({"type": "auth", "token": token})
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_text()
+    assert exc.value.code == 4401
+
+
 async def test_firing_a_kot_reaches_the_station_board(ws_app, db, branch, waiter, kitchen):
     item = await factories.make_menu_item(db, station="kitchen")
     with ws_app.websocket_connect(f"/ws/branches/{branch.id}/kots") as ws:

@@ -34,7 +34,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   },
 
   lock: () => {
-    apiClient.setToken(undefined);
+    apiClient.logout(); // ends the session on the server too, without waiting: the till locks at once, even offline
     set({ user: null });
   },
 

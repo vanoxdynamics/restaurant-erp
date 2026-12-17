@@ -15,6 +15,8 @@ Permission matrix (enforced with `require_roles` on each route):
 | Analytics, audit log                     | owner, manager (password session)                  |
 """
 
+import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -37,6 +39,8 @@ from app.core.security import DUMMY_HASH, compute_pin_lookup, decode_access_toke
 from app.models.devices import Device
 from app.models.floor import Branch
 from app.models.staff import StaffUser
+
+logger = logging.getLogger(__name__)
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -102,7 +106,36 @@ def _impersonator(payload: Dict[str, Any]) -> Optional[uuid.UUID]:
         return None
 
 
-async def resolve_token(db: AsyncSession, token: Optional[str]) -> CurrentUser:
+# A signed-out session's token id, kept until the token would have expired anyway (see revoke_session_token).
+REVOKED_TOKEN_PREFIX = "revoked-jti:"
+
+
+async def revoke_session_token(redis_client: aioredis.Redis, payload: Dict[str, Any]) -> None:
+    """End one session now instead of at its expiry. The person's other sessions carry on (unlike a token_version bump)."""
+    jti, exp = payload.get("jti"), payload.get("exp")
+    if not jti or not exp:
+        return
+    ttl = int(exp - time.time())
+    if ttl > 0:
+        await redis_client.set(f"{REVOKED_TOKEN_PREFIX}{jti}", "1", ex=ttl)
+
+
+async def _is_revoked(redis_client: aioredis.Redis, payload: Dict[str, Any]) -> bool:
+    """
+    Whether this session was signed out. Fails open while Redis is unreachable, like the entitlement cache: an outage must not
+    sign every till out. A signed-out token may then work until Redis is back; token_version revocation is unaffected.
+    """
+    jti = payload.get("jti")
+    if not jti:
+        return False
+    try:
+        return bool(await redis_client.exists(f"{REVOKED_TOKEN_PREFIX}{jti}"))
+    except aioredis.RedisError:
+        logger.warning("Could not check the session denylist; letting the token through", exc_info=True)
+        return False
+
+
+async def resolve_token(db: AsyncSession, token: Optional[str], redis_client: aioredis.Redis) -> CurrentUser:
     """Validate a bearer token and load its active user. Shared by HTTP and WebSocket auth."""
     if not token:
         raise Unauthorized("Missing bearer token")
@@ -110,6 +143,8 @@ async def resolve_token(db: AsyncSession, token: Optional[str]) -> CurrentUser:
     # Staff sessions carry no `typ`; anything typed (a device token, an offline lease) is never a login.
     if payload is None or payload.get("typ") is not None:
         raise Unauthorized("Invalid or expired token")
+    if await _is_revoked(redis_client, payload):
+        raise Unauthorized("Session is no longer valid")
     try:
         user_id = uuid.UUID(payload["sub"])
     except (KeyError, ValueError) as exc:
@@ -259,7 +294,7 @@ async def get_current_user_pending_change(
     to change a temporary password: only the profile and the change-password endpoint use this; everything else uses
     `get_current_user`.
     """
-    user = await resolve_token(db, creds.credentials if creds else None)
+    user = await resolve_token(db, creds.credentials if creds else None, redis_client)
     await scope_session(db, user.organization_id)  # database-level backstop: this request can only see its own organization
     if user.impersonated_by is not None and request.method.upper() not in SAFE_METHODS:
         raise Forbidden("Support sessions are read-only", code="impersonation_read_only")

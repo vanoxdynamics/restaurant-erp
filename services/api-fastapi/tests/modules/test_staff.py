@@ -125,6 +125,44 @@ async def test_owner_can_create_manager_and_deactivation_revokes(client, db, own
     assert (await client.get(f"{API}/staff/me", headers=headers)).status_code == 401
 
 
+async def test_logout_ends_only_that_session(client, manager):
+    this, other = auth_headers(manager), auth_headers(manager)  # e.g. the POS and the admin app
+    assert (await client.post(f"{API}/staff/auth/logout", headers=this)).status_code == 204
+    assert (await client.get(f"{API}/staff/me", headers=this)).status_code == 401
+    assert (await client.get(f"{API}/staff/me", headers=other)).status_code == 200
+    # Signing out always answers 204: again, with no token, or with garbage.
+    assert (await client.post(f"{API}/staff/auth/logout", headers=this)).status_code == 204
+    assert (await client.post(f"{API}/staff/auth/logout")).status_code == 204
+    assert (await client.post(f"{API}/staff/auth/logout", headers={"Authorization": "Bearer junk"})).status_code == 204
+
+
+async def test_logout_works_for_a_temporary_password_hold(client, db, manager):
+    manager.must_change_password = True
+    await db.commit()
+    headers = auth_headers(manager)
+    assert (await client.get(f"{API}/staff/shifts/current", headers=headers)).status_code == 403
+    assert (await client.post(f"{API}/staff/auth/logout", headers=headers)).status_code == 204
+    assert (await client.get(f"{API}/staff/me", headers=headers)).status_code == 401
+
+
+async def test_a_device_token_cannot_be_used_to_sign_anyone_out(client, branch, manager):
+    device = device_headers(branch)["X-Device-Token"]
+    assert (await client.post(f"{API}/staff/auth/logout", headers={"Authorization": f"Bearer {device}"})).status_code == 204
+    assert (await client.get(f"{API}/staff/auth/roster", headers={"X-Device-Token": device})).status_code == 200
+
+
+async def test_resetting_a_pin_ends_that_persons_sessions_but_not_your_own(client, owner, manager, waiter):
+    waiter_pin = auth_headers(waiter, "pin")
+    r = await client.post(f"{API}/staff/{waiter.id}/reset-pin", json={"pin": "2468"}, headers=auth_headers(manager))
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"{API}/staff/me", headers=waiter_pin)).status_code == 401
+
+    mine = auth_headers(owner)
+    r = await client.post(f"{API}/staff/{owner.id}/reset-pin", json={"pin": "8642"}, headers=mine)
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"{API}/staff/me", headers=mine)).status_code == 200
+
+
 async def test_delete_staff_rules(client, db, owner, branch, other_branch, manager, waiter, cashier):
     # A waiter cannot delete anyone; a manager cannot delete themselves or a peer's branch.
     assert (await client.delete(f"{API}/staff/{cashier.id}", headers=auth_headers(waiter))).status_code == 403

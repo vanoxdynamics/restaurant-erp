@@ -178,7 +178,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     temporaryPassword = '';
-    apiClient.setToken(undefined);
+    apiClient.logout(); // ends the session on the server too, without waiting
     await storage.clear();
     set(NO_SESSION);
   },

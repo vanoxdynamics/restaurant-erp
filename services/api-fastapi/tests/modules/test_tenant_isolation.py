@@ -28,17 +28,17 @@ async def owner_b(db, branch_b):
     return await factories.make_staff(db, branch_b, role="owner", pin="8000", username="owner_b")
 
 
-async def test_token_carries_org_and_resolves(db, owner, branch):
+async def test_token_carries_org_and_resolves(db, redis_client, owner, branch):
     token = auth_headers(owner)["Authorization"].split()[1]
-    user = await resolve_token(db, token)
+    user = await resolve_token(db, token, redis_client)
     assert user.organization_id == owner.organization_id
     assert user.org_branch_ids == frozenset({branch.id})
 
 
-async def test_token_with_wrong_org_claim_is_rejected(db, owner, org_b):
+async def test_token_with_wrong_org_claim_is_rejected(db, redis_client, owner, org_b):
     token = create_access_token(owner.id, claims={"org": str(org_b.id), "role": "owner", "tv": 0, "amr": "pwd"})
     with pytest.raises(Unauthorized):
-        await resolve_token(db, token)
+        await resolve_token(db, token, redis_client)
 
 
 async def test_owner_sees_only_own_org_branches(client, owner, branch, other_branch, owner_b, branch_b):

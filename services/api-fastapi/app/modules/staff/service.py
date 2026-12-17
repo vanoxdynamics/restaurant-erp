@@ -415,6 +415,8 @@ async def reset_pin(db: AsyncSession, actor: CurrentUser, staff_id: uuid.UUID, p
     user.hashed_pin = get_pin_hash(pin)
     user.pin_length = len(pin)
     user.pin_lookup = compute_pin_lookup(user.branch_id, pin) if user.branch_id else None
+    if user.id != actor.id:  # someone holding the old PIN loses their session; resetting your own keeps yours
+        user.token_version += 1
     try:
         await db.flush()
     except IntegrityError as exc:

@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -76,6 +77,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Row-level security is a backstop, not the only defence; but in production it should be real.
         (logger.error if settings.is_production else logger.warning)(
             "Row-level security is NOT enforced (%s). Connect as a non-superuser role or set DB_SET_ROLE.", rls)
+    if settings.is_production and not os.environ.get("FORWARDED_ALLOW_IPS"):
+        # uvicorn then trusts X-Forwarded-For only from 127.0.0.1: behind a proxy elsewhere every caller looks like the proxy,
+        # so one person's failed logins lock everyone out and per-IP limits mean nothing.
+        logger.warning("FORWARDED_ALLOW_IPS is not set. Behind a reverse proxy, set it to the proxy's address so sign-in "
+                       "limits see real client IPs.")
     set_publisher(realtime_manager.publish)
     realtime_manager.start()
     yield

@@ -177,7 +177,7 @@ server {
 Also:
 
 - Keep `/api/v1/platform/*` off your public tenant hostname. Set `PLATFORM_IP_ALLOWLIST` on the API as a second gate.
-- Run uvicorn with `--proxy-headers --forwarded-allow-ips=<the proxy's IP>` so rate limits and the allowlist see real client IPs.
+- Set `FORWARDED_ALLOW_IPS=<the proxy's IP or CIDR>` in the API container's environment (the image already runs uvicorn with `--proxy-headers`) so rate limits and the allowlist see real client IPs. Without it, five failed sign-ins from anyone lock everyone out for five minutes; the API logs a warning at startup in production. Never `*` while the API is reachable other than through the proxy.
 - Required secrets in production: `PLATFORM_SECRET_KEY`, `PLATFORM_ENCRYPTION_KEY` (32+ characters each, different from every other key) and `PLATFORM_COOKIE_SECURE=true`. The API refuses to start otherwise.
 - The production build embeds a strict Content-Security-Policy (`script-src 'self'`, `connect-src 'self'`, no inline scripts).
 
