@@ -14,7 +14,7 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, require_print_station
+from app.core.auth import KITCHEN_CATEGORIES, CurrentUser, require_print_station, require_station_category
 from app.core.database import get_db
 from app.core.errors import ValidationFailed
 from app.core.idempotency import IdempotencyGuard
@@ -24,7 +24,8 @@ from app.modules.kots import slip as slips
 from app.modules.kots.router import slip_read
 from app.schemas.kots import KOTRead, SlipRead
 
-router = APIRouter(prefix="/kots/station", tags=["Kitchen Order Tickets (KOT)"])
+router = APIRouter(prefix="/kots/station", tags=["Kitchen Order Tickets (KOT)"],
+                   dependencies=[Depends(require_station_category(*KITCHEN_CATEGORIES))])
 
 
 async def station_idempotency(

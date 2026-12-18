@@ -323,6 +323,18 @@ def require_module(module_key: str) -> Callable[..., Coroutine[Any, Any, Current
     return dependency
 
 
+# Which business types each shared workflow is for (the dress-shop and hardware modules gate themselves).
+KITCHEN_CATEGORIES = (BusinessCategory.RESTAURANT, BusinessCategory.CAFE)  # tables, KOTs, the kitchen print station
+COUNTER_CATEGORIES = (*KITCHEN_CATEGORIES, BusinessCategory.GROCERY, BusinessCategory.RETAIL)  # orders and bills
+SHOP_CATEGORIES = (BusinessCategory.CAFE, BusinessCategory.GROCERY, BusinessCategory.RETAIL)  # barcode lookup, CSV import
+
+
+async def _check_category(db: AsyncSession, redis_client: aioredis.Redis, org_id: uuid.UUID, allowed: set) -> None:
+    category = (await get_entitlements(db, org_id, redis_client)).category or BusinessCategory.RESTAURANT.value
+    if category not in allowed:
+        raise NotFound("Resource not found", code="wrong_business_category")
+
+
 def require_category(*categories: BusinessCategory) -> Callable[..., Coroutine[Any, Any, CurrentUser]]:
     """The caller's organization must be one of these business categories (404 otherwise, so other shops cannot probe)."""
     allowed = {c.value for c in categories}
@@ -332,9 +344,23 @@ def require_category(*categories: BusinessCategory) -> Callable[..., Coroutine[A
         db: AsyncSession = Depends(get_db),
         redis_client: aioredis.Redis = Depends(get_redis),
     ) -> CurrentUser:
-        if (await get_entitlements(db, user.organization_id, redis_client)).category not in allowed:
-            raise NotFound("Resource not found", code="wrong_business_category")
+        await _check_category(db, redis_client, user.organization_id, allowed)
         return user
+
+    return dependency
+
+
+def require_station_category(*categories: BusinessCategory) -> Callable[..., Coroutine[Any, Any, CurrentUser]]:
+    """`require_category` for the counter print station, which signs in as a linked device rather than a person."""
+    allowed = {c.value for c in categories}
+
+    async def dependency(
+        station: CurrentUser = Depends(require_print_station),
+        db: AsyncSession = Depends(get_db),
+        redis_client: aioredis.Redis = Depends(get_redis),
+    ) -> CurrentUser:
+        await _check_category(db, redis_client, station.organization_id, allowed)
+        return station
 
     return dependency
 

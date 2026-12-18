@@ -6,7 +6,7 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, get_current_user, require_roles
+from app.core.auth import COUNTER_CATEGORIES, CurrentUser, get_current_user, require_category, require_roles
 from app.core.database import get_db
 from app.core.enums import OrderStatus, Role
 from app.core.idempotency import IdempotencyGuard, idempotent
@@ -27,7 +27,7 @@ from app.schemas.orders import (
 router = APIRouter(
     prefix="/orders",
     tags=["Order Lifecycle"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user), Depends(require_category(*COUNTER_CATEGORIES))],
 )
 
 order_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CAPTAIN, Role.WAITER, Role.CASHIER)

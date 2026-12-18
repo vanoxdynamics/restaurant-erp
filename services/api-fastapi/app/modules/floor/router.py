@@ -4,7 +4,7 @@ from typing import List
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, get_current_user, require_roles
+from app.core.auth import KITCHEN_CATEGORIES, CurrentUser, get_current_user, require_category, require_roles
 from app.core.database import get_db
 from app.core.enums import Role
 from app.modules.floor import service
@@ -27,6 +27,8 @@ router = APIRouter(
 )
 
 owners = require_roles(Role.OWNER)
+# Floors and tables are for restaurants and cafés; branches belong to every business.
+tables_only = Depends(require_category(*KITCHEN_CATEGORIES))
 managers = require_roles(Role.OWNER, Role.MANAGER)
 transfer_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CAPTAIN, Role.WAITER)
 merge_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CAPTAIN)
@@ -60,7 +62,7 @@ async def rename_branch(
     return await service.rename_branch(db, user, branch_id, payload)
 
 
-@router.get("/branches/{branch_id}/floors", response_model=List[FloorRead])
+@router.get("/branches/{branch_id}/floors", response_model=List[FloorRead], dependencies=[tables_only])
 async def list_floors_and_tables(
     branch_id: uuid.UUID,
     user: CurrentUser = Depends(get_current_user),
@@ -70,7 +72,7 @@ async def list_floors_and_tables(
     return await service.list_floors_and_tables(db, user, branch_id)
 
 
-@router.post("/branches/{branch_id}/floors", response_model=FloorRead, status_code=status.HTTP_201_CREATED)
+@router.post("/branches/{branch_id}/floors", response_model=FloorRead, status_code=status.HTTP_201_CREATED, dependencies=[tables_only])
 async def create_floor(
     branch_id: uuid.UUID,
     payload: FloorCreate,
@@ -81,7 +83,7 @@ async def create_floor(
     return await service.create_floor(db, user, branch_id, payload)
 
 
-@router.post("/floors/{floor_id}/tables", response_model=DiningTableRead, status_code=status.HTTP_201_CREATED)
+@router.post("/floors/{floor_id}/tables", response_model=DiningTableRead, status_code=status.HTTP_201_CREATED, dependencies=[tables_only])
 async def create_table(
     floor_id: uuid.UUID,
     payload: DiningTableCreate,
@@ -92,7 +94,7 @@ async def create_table(
     return await service.create_table(db, user, floor_id, payload)
 
 
-@router.post("/tables/transfer", response_model=DiningTableRead)
+@router.post("/tables/transfer", response_model=DiningTableRead, dependencies=[tables_only])
 async def transfer_table(
     payload: TableTransferRequest,
     user: CurrentUser = Depends(transfer_roles),
@@ -102,7 +104,7 @@ async def transfer_table(
     return await service.transfer_table(db, user, payload)
 
 
-@router.post("/tables/merge", response_model=DiningTableRead)
+@router.post("/tables/merge", response_model=DiningTableRead, dependencies=[tables_only])
 async def merge_tables(
     payload: TableMergeRequest,
     user: CurrentUser = Depends(merge_roles),
@@ -112,7 +114,7 @@ async def merge_tables(
     return await service.merge_tables(db, user, payload)
 
 
-@router.post("/tables/{table_id}/unmerge", response_model=DiningTableRead)
+@router.post("/tables/{table_id}/unmerge", response_model=DiningTableRead, dependencies=[tables_only])
 async def unmerge_table(
     table_id: uuid.UUID,
     user: CurrentUser = Depends(merge_roles),

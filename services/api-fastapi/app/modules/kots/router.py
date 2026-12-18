@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from pydantic import RootModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, current_kitchen_mode, get_current_user, require_roles
+from app.core.auth import KITCHEN_CATEGORIES, current_kitchen_mode, CurrentUser, get_current_user, require_category, require_roles
 from app.core.database import get_db
 from app.core.business import KITCHEN_MODE_NONE, KITCHEN_MODE_SCREEN
 from app.core.enums import KOTStatus, Role, Station
@@ -23,7 +23,7 @@ from app.schemas.kots import KOTFireRequest, KOTRead, KOTStatusUpdate, SlipLineR
 router = APIRouter(
     prefix="/kots",
     tags=["Kitchen Order Tickets (KOT)"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user), Depends(require_category(*KITCHEN_CATEGORIES))],
 )
 
 board_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CAPTAIN, Role.KITCHEN, Role.WAITER, Role.CASHIER)

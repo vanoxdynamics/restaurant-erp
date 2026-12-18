@@ -1,14 +1,14 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, get_current_user, require_roles
+from app.core.auth import SHOP_CATEGORIES, CurrentUser, get_current_user, require_category, require_roles
 from app.core.database import get_db
 from app.core.enums import Role
 from app.modules.retail import service
 from app.schemas.catalog import MenuItemRead
 from app.schemas.retail import ItemImportRequest, ItemImportResult
 
-router = APIRouter(prefix="/retail", tags=["Retail (shops and cafés)"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/retail", tags=["Retail (shops and cafés)"], dependencies=[Depends(get_current_user), Depends(require_category(*SHOP_CATEGORIES))])
 
 managers = require_roles(Role.OWNER, Role.MANAGER)
 

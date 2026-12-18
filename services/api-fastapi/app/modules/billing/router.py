@@ -8,7 +8,9 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, get_current_user, require_roles, require_roles_unless_kitchen_screen
+from app.core.auth import (
+    COUNTER_CATEGORIES, CurrentUser, get_current_user, require_category, require_roles, require_roles_unless_kitchen_screen,
+)
 from app.core.database import get_db
 from app.core.errors import ValidationFailed
 from app.core.enums import BillStatus, Role
@@ -38,7 +40,7 @@ from app.schemas.common import Page
 router = APIRouter(
     prefix="/billing",
     tags=["Billing & Payments"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user), Depends(require_category(*COUNTER_CATEGORIES))],
 )
 
 # Where the kitchen does not run the kitchen display (KOTs on paper, or no KOTs at all) there is no separate counter: the waiter
