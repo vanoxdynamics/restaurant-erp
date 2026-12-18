@@ -25,11 +25,11 @@ import redis.asyncio as aioredis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.business import effective_settings
+from app.core.business import KITCHEN_MODE_SCREEN, KITCHEN_TICKETS, effective_settings, kitchen_mode
 from app.core.config import settings
 from app.core.enums import BillingTerm, OrgStatus, SubscriptionStatus
 from app.core.errors import Forbidden
-from app.core.modules import ALL_MODULES, core_modules_for, modules_for, resolve_dependencies
+from app.core.modules import ALL_MODULES, ModuleKey, core_modules_for, modules_for, resolve_dependencies
 from app.models.organization import Organization
 from app.models.subscription import OrganizationModule, Plan, PlanModule, PlatformModule, Subscription
 
@@ -78,6 +78,19 @@ class Entitlements:
 
     def setting(self, key: str) -> bool:
         return bool(self.settings.get(key, False))
+
+    @property
+    def kitchen_mode(self) -> str:
+        """
+        none, print or screen (app.core.business). Computed, never stored or cached, so it always matches the settings and
+        modules it comes from. Reads the module list rather than `has_module`: a blocked business is refused before it gets here.
+        """
+        return kitchen_mode(self.setting(KITCHEN_TICKETS), ModuleKey.KDS.value in self.modules)
+
+    @property
+    def kitchen_screen(self) -> bool:
+        """The kitchen works from the kitchen display: kitchen accounts, kitchen stages and the kitchen's ticket list."""
+        return self.kitchen_mode == KITCHEN_MODE_SCREEN
 
     def to_json(self) -> str:
         data: Dict[str, Any] = asdict(self)

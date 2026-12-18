@@ -8,12 +8,11 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, get_current_user, require_roles, require_roles_by_module
+from app.core.auth import CurrentUser, get_current_user, require_roles, require_roles_unless_kitchen_screen
 from app.core.database import get_db
 from app.core.errors import ValidationFailed
 from app.core.enums import BillStatus, Role
 from app.core.idempotency import IdempotencyGuard, idempotent
-from app.core.modules import ModuleKey
 from app.core.pagination import PageParams, page_params
 from app.core.redis import get_redis
 from app.modules.billing import receipt as receipts
@@ -42,10 +41,11 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
-# On a plan without the kitchen display there is no kitchen screen or separate counter: the waiter who took the order may
-# also bill it, take payment and close it. Voiding stays with managers and cashiers on every plan.
-cashier_roles = require_roles_by_module((Role.OWNER, Role.MANAGER, Role.CASHIER), module=ModuleKey.KDS, also_without=(Role.WAITER,))
-qr_roles = require_roles_by_module((Role.OWNER, Role.MANAGER, Role.CASHIER, Role.CAPTAIN), module=ModuleKey.KDS, also_without=(Role.WAITER,))
+# Where the kitchen does not run the kitchen display (KOTs on paper, or no KOTs at all) there is no separate counter: the waiter
+# who took the order may also bill it, take payment and close it. Voiding stays with managers and cashiers in every kitchen mode.
+cashier_roles = require_roles_unless_kitchen_screen((Role.OWNER, Role.MANAGER, Role.CASHIER), also_without_screen=(Role.WAITER,))
+qr_roles = require_roles_unless_kitchen_screen((Role.OWNER, Role.MANAGER, Role.CASHIER, Role.CAPTAIN),
+                                               also_without_screen=(Role.WAITER,))
 void_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CASHIER)
 
 

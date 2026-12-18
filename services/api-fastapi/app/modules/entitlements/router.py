@@ -19,5 +19,5 @@ async def my_entitlements(
 ):
     """Modules, limits and subscription state of the caller's organization."""
     ent = await get_entitlements(db, user.organization_id, redis_client)
-    return EntitlementsRead(**{**ent.__dict__, "modules": sorted(ent.modules),
+    return EntitlementsRead(**{**ent.__dict__, "modules": sorted(ent.modules), "kitchen_mode": ent.kitchen_mode,
                                "impersonation": user.impersonated_by is not None})

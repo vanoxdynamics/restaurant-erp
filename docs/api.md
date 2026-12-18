@@ -105,6 +105,25 @@ their own module (`app/modules/retail`, under `/retail`); catalog, orders, billi
   daily per-branch `token_number`, printed large on the bill and KOT. Billing a sale when `kitchen_tickets` is off does not
   require firing; when it is on, billing a counter sale fires its KOT in the same transaction. Dine-in and takeaway orders
   keep the old rule (`409 unfired_items`).
+- **Kitchen orders (KOT mode).** For restaurants and cafés, `kitchen_tickets` and the `kds` module together give one of
+  three modes, returned as `kitchen_mode` by `GET /me/entitlements` (computed, never stored):
+  `none` — POS only: `POST /orders/{id}/kots` answers `409 kitchen_tickets_off`, bills take unfired items as they are, and
+  kitchen accounts and the kitchen board answer `403 kitchen_tickets_off`;
+  `print` — one KOT slip per send, printed by the counter device (`/print-station`); floor staff move tickets on and waiters
+  may take payment;
+  `screen` — tickets per station on the kitchen display, with kitchen staff accounts.
+  Rules about the kitchen (who bills, kitchen accounts, ticket transitions) follow the mode, not the `kds` module alone.
+  Operators set it with `PUT /platform/organizations/{id}/kitchen-mode` `{"mode": "none|print|screen", "reason": "..."}`
+  (super admin or billing). It writes the `kitchen_tickets` override and the `kds` module override together (an override is
+  kept only where the preset or plan differs), records a `kitchen_mode_changed` subscription event and an `org.kitchen_mode`
+  audit row, and queues `entitlements.changed` for the business's branches; the apps re-read their entitlements every minute. Errors: `422 no_kitchen_for_business_type` for
+  other types, `409 module_disabled_platform_wide` for `screen` while the kitchen display is off platform-wide. Choosing the
+  current mode changes nothing. `GET /platform/organizations/{id}` returns `kitchen_mode` and `has_kitchen`. A switch
+  closes (marks served) the kitchen-screen tickets still open on orders paid on an earlier business day, which nobody can
+  finish and which would come back on the kitchen screen as stale tickets; the audit row's `after.tickets_closed` counts
+  them. Today's stay open (in a café, paid before it cooks, they are the kitchen's live queue, back on the screen if it is
+  switched on again), and so do tickets of orders still open: outside `screen` the floor marks them served, or a manager
+  cancels them.
 - **Quantities** are decimals with 3 places (`0.750`). Items not `sold_by_weight` must be whole (`422
   whole_quantity_required`). Responses send whole quantities as JSON integers (`2`), others as numbers (`0.75`).
 - **Item fields.** `barcode` and `sku` (unique per business, `409 duplicate_barcode|duplicate_sku`), `hsn_code` (4–8

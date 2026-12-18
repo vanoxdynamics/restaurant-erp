@@ -9,7 +9,7 @@ import { useSimulator } from '../devices/simulator';
 import { terminal } from '../devices/terminal';
 import { JobState, usePrintQueueStore } from '../printing/printQueue';
 import { useSlipPrinting } from '../printing/useSlipPrinting';
-import { useBusiness } from '../business';
+import { useKitchenPlan } from '../plan';
 import { useDeviceStore } from '../stores/deviceStore';
 import { usePrinterSettings } from '../stores/printerStore';
 
@@ -64,8 +64,8 @@ export const KotPrinterScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =
   const [info, setInfo] = useState<Record<string, string>>({});
   const simulator = paymentKind() === 'simulator';
   const sim = useSimulator();
-  const { settings } = useBusiness();
-  const kots = settings.kitchen_tickets;
+  // KOTs print here only where the kitchen works from paper; with the kitchen display, or no KOTs, it prints bills.
+  const kots = useKitchenPlan().slip;
 
   useEffect(() => {
     if (paymentKind() !== 'manual') void terminal.info().then(setInfo).catch(() => setInfo({}));

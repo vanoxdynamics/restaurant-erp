@@ -64,3 +64,59 @@ class WorldlineTransactionRead(BaseModel):
     urn: str
     billing_number: str
     created_at: datetime
+
+
+def _clean(v: object) -> object:
+    return "" if v is None else v
+
+
+class AggregatorNotification(BaseModel):
+    """
+    The decrypted body of an aggregator notification. As lenient as WorldlinePush: the document's examples disagree with
+    its own lengths. Only what identifies and sizes the payment is required. consumer_pan is ignored on purpose.
+    """
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+    mid: Annotated[str, _text(30), Field(min_length=1)]
+    txn_amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    ref_no: Annotated[str, _text(30), Field(min_length=1)]
+    settlement_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
+    tid: Annotated[str, _text(20)] = ""
+    txn_currency: Annotated[str, _text(3)] = ""
+    primary_id: Annotated[str, _text(50)] = ""
+    secondary_id: Annotated[str, _text(50)] = ""
+    tr_id: Annotated[str, _text(50)] = ""
+    transaction_type: Annotated[str, _text(1)] = ""
+    time_stamp: Annotated[str, _text(14)] = ""
+    bank_code: Annotated[str, _text(10)] = ""
+    aggregator_id: Annotated[str, _text(50)] = ""
+    customer_name: Annotated[str, _text(255)] = ""
+    customer_vpa: Annotated[str, _text(255)] = ""
+    merchant_vpa: Annotated[str, _text(80)] = ""
+    mpan: Annotated[str, _text(30)] = ""
+    auth_code: Annotated[str, _text(12)] = ""
+    account_type: Annotated[str, _text(16)] = ""
+    card_type: Annotated[str, _text(20)] = ""
+    card_bin: Annotated[str, _text(16)] = ""
+
+    @field_validator("tid", "txn_currency", "primary_id", "secondary_id", "tr_id", "transaction_type", "time_stamp",
+                     "bank_code", "aggregator_id", "customer_name", "customer_vpa", "merchant_vpa", "mpan", "auth_code",
+                     "account_type", "card_type", "card_bin", mode="before")
+    @classmethod
+    def null_is_empty(cls, v: object) -> object:
+        return _clean(v)
+
+    @field_validator("settlement_amount", mode="before")
+    @classmethod
+    def blank_settlement_is_zero(cls, v: object) -> object:
+        return 0 if v is None or v == "" else v
+
+
+class AggregatorEnvelope(BaseModel):
+    data: str
+
+
+class AggregatorAck(BaseModel):
+    status: str
+    errorMsg: str = ""

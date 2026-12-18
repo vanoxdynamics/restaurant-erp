@@ -8,11 +8,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from pydantic import RootModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, get_current_user, module_flag, require_roles
+from app.core.auth import CurrentUser, current_kitchen_mode, get_current_user, require_roles
 from app.core.database import get_db
+from app.core.business import KITCHEN_MODE_NONE, KITCHEN_MODE_SCREEN
 from app.core.enums import KOTStatus, Role, Station
-from app.core.errors import Forbidden
-from app.core.modules import ModuleKey
+from app.core.errors import Conflict, Forbidden
 from app.core.idempotency import IdempotencyGuard, idempotent
 from app.core.redis import get_redis
 from app.modules.kots import service
@@ -31,13 +31,20 @@ fire_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CAPTAIN, Role.WAITER, 
 void_roles = require_roles(Role.OWNER, Role.MANAGER, Role.CAPTAIN, Role.WAITER, Role.CASHIER, Role.KITCHEN)
 
 KOTList = RootModel[List[KOTRead]]
-kds_enabled = module_flag(ModuleKey.KDS)
 
 
-async def board_user(user: CurrentUser = Depends(board_roles), has_kds: bool = Depends(kds_enabled)) -> CurrentUser:
-    """Everyone on the board list, except that kitchen staff only have a screen to use when the plan includes it."""
-    if user.role == Role.KITCHEN and not has_kds:
-        raise Forbidden("The kitchen display is not part of your plan", code="module_disabled", details={"module": "kds"})
+def kitchen_off(mode: str) -> Forbidden:
+    """The refusal for kitchen staff where the kitchen does not work from the kitchen display."""
+    if mode == KITCHEN_MODE_NONE:
+        return Forbidden("This business does not send orders to the kitchen", code="kitchen_tickets_off",
+                         details={"kitchen_mode": mode})
+    return Forbidden("The kitchen display is not part of your plan", code="module_disabled", details={"module": "kds"})
+
+
+async def board_user(user: CurrentUser = Depends(board_roles), mode: str = Depends(current_kitchen_mode)) -> CurrentUser:
+    """Everyone on the board list, except that kitchen staff only have a screen to use in the kitchen display mode."""
+    if user.role == Role.KITCHEN and mode != KITCHEN_MODE_SCREEN:
+        raise kitchen_off(mode)
     return user
 
 
@@ -73,18 +80,22 @@ async def fire_kot_batch(
     user: CurrentUser = Depends(fire_roles),
     guard: IdempotencyGuard = Depends(idempotent("kots")),
     db: AsyncSession = Depends(get_db),
-    has_kds: bool = Depends(kds_enabled),
+    mode: str = Depends(current_kitchen_mode),
 ):
     """
     Fire pending order items from handheld/POS tablet.
-    Splits line items across their prep stations (e.g., kitchen vs grill), one KOT per station.
+    On the kitchen display, one KOT per prep station (e.g., kitchen vs grill); on paper, one slip for the whole send.
+    A business with no KOTs (kitchen mode `none`) is refused with 409 `kitchen_tickets_off`: it bills its orders directly.
     Requires an X-Idempotency-Key header.
     """
+    if mode == KITCHEN_MODE_NONE:  # before the idempotency guard: nothing is stored for a request that can never succeed
+        raise Conflict("This business does not send orders to the kitchen; bill the order instead", code="kitchen_tickets_off",
+                       details={"kitchen_mode": mode})
     cached = await guard.begin(payload)
     if cached:
         return cached.as_response()
     try:
-        kots = await service.fire_kots(db, user, payload, kds=has_kds)
+        kots = await service.fire_kots(db, user, payload, kds=mode == KITCHEN_MODE_SCREEN)
     except Exception:
         await guard.release()
         raise
@@ -97,14 +108,14 @@ async def update_kot_status(
     payload: KOTStatusUpdate,
     user: CurrentUser = Depends(board_user),
     db: AsyncSession = Depends(get_db),
-    has_kds: bool = Depends(kds_enabled),
+    mode: str = Depends(current_kitchen_mode),
 ):
     """
     Advance KOT status (queued -> preparing -> ready -> served). The kitchen runs the first
-    stages; floor staff may only mark a ready ticket served. Without the kitchen display module a ticket is a printed slip:
-    floor staff mark it served straight from queued.
+    stages; floor staff may only mark a ready ticket served. Outside the kitchen display mode a ticket is a printed slip (or one
+    left over from before the mode changed): floor staff mark it served straight from queued.
     """
-    return await service.update_kot_status(db, user, kot_id, payload.status, kds=has_kds)
+    return await service.update_kot_status(db, user, kot_id, payload.status, kds=mode == KITCHEN_MODE_SCREEN)
 
 
 @router.post("/{kot_id}/void", response_model=KOTRead)

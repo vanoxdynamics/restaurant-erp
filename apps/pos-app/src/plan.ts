@@ -1,22 +1,15 @@
-import { StaffRole } from '@repo/shared-utils';
 import { useEntitlements } from '@repo/api-client';
 import { IS_COUNTER } from './device';
+import { kitchenPlanOf, type KitchenPlan } from './kitchenPlan';
 
-const BILLING_ROLES: StaffRole[] = [StaffRole.OWNER, StaffRole.MANAGER, StaffRole.CASHIER];
+export type { KitchenPlan } from './kitchenPlan';
 
 /**
- * Which kitchen workflow this restaurant runs. With the kitchen display (`kds`) the kitchen works from its screen; without
- * it orders go out as printed KOTs and the floor marks them served. Until the plan has loaded the app assumes the screen,
- * which is the stricter of the two (the server decides either way).
- *
- * Payment happens at the counter: on a plan without the kitchen display a waiter may bill there (a small place with no cashier),
- * but never from a phone, which has no card machine and no printer.
+ * Which kitchen workflow this restaurant or café runs: no KOTs (POS only), KOTs printed at the counter, or KOTs on the kitchen
+ * display. The platform console sets it per business; see `kitchenPlanOf` for what each mode means here. Until the plan has
+ * loaded the app assumes the kitchen display, the stricter workflow (the server decides either way).
  */
-export function useKitchenPlan() {
+export function useKitchenPlan(): KitchenPlan {
   const entitlements = useEntitlements();
-  const slip = entitlements.data ? !entitlements.data.modules.includes('kds') : false;
-  return {
-    slip,
-    canBill: (role?: StaffRole) => !!role && (BILLING_ROLES.includes(role) || (IS_COUNTER && slip && role === StaffRole.WAITER)),
-  };
+  return kitchenPlanOf(entitlements.data?.kitchen_mode, IS_COUNTER);
 }

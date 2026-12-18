@@ -22,6 +22,7 @@ from app.models.inventory import StockLevel, StockMovement, StockPurchase
 from app.models.customers import Customer
 from app.models.devices import Device
 from app.models.worldline import WorldlineTransaction
+from app.models.worldline_aggregator import AggregatorTransaction
 from app.models.apparel import (
     ApparelCategory,
     ApparelPayment,
@@ -135,4 +136,5 @@ __all__ = [
     "Customer",
     "Device",
     "WorldlineTransaction",
+    "AggregatorTransaction",
 ]

@@ -58,6 +58,8 @@ import {
   StockPurchaseInput,
   StockSettings,
   RESTAURANT_SETTINGS,
+  BusinessSettings,
+  kitchenModeOf,
   PaymentBreakdown,
   ShiftClosureAudit,
   RosterEntry,
@@ -915,12 +917,16 @@ export class RestaurantApiClient {
   /** What the organization's plan includes. The server enforces it; apps use it to show the right workflow. */
   async getEntitlements(): Promise<Entitlements> {
     const raw = await this.request<Raw>('GET', '/me/entitlements');
+    const modules: string[] = raw.modules ?? [];
+    const settings: BusinessSettings = { ...RESTAURANT_SETTINGS, ...(raw.settings ?? {}) };
+    const sent = raw.kitchen_mode;
     return {
       access: raw.access,
       plan_code: raw.plan_code ?? undefined,
-      modules: raw.modules ?? [],
+      modules,
       category: raw.category ?? 'restaurant',
-      settings: { ...RESTAURANT_SETTINGS, ...(raw.settings ?? {}) },
+      settings,
+      kitchen_mode: sent === 'none' || sent === 'print' || sent === 'screen' ? sent : kitchenModeOf(settings, modules),
     };
   }
 
@@ -1498,6 +1504,16 @@ export class RestaurantApiClient {
   async getOrderTickets(orderId: string): Promise<KitchenTicket[]> {
     const rows = await this.request<Raw[]>('GET', '/kots', { query: { order_id: orderId } });
     return rows.map(adaptTicket);
+  }
+
+  /**
+   * Add the cart to the order without sending anything to the kitchen: for a business with no KOTs (kitchen mode `none`),
+   * where the counter bills the order as it is.
+   */
+  async saveOrderItems(orderId: string, version: number, cart: CartLine[]): Promise<OrderDetail> {
+    return adaptOrder(
+      await this.request<Raw>('POST', `/orders/${orderId}/items`, { body: { version, items: cart.map(cartToApi) } }),
+    );
   }
 
   /**

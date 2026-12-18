@@ -352,14 +352,23 @@ def module_flag(module_key: str) -> Callable[..., Coroutine[Any, Any, bool]]:
     return dependency
 
 
-def require_roles_by_module(
-    roles: Iterable[Role], *, module: str, also_without: Iterable[Role] = (), password_session: bool = False
+async def current_kitchen_mode(
+    user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis_client: aioredis.Redis = Depends(get_redis),
+) -> str:
+    """How the caller's kitchen gets its orders: none, print or screen (set per business in the platform console)."""
+    return (await get_entitlements(db, user.organization_id, redis_client)).kitchen_mode
+
+
+def require_roles_unless_kitchen_screen(
+    roles: Iterable[Role], *, also_without_screen: Iterable[Role] = ()
 ) -> Callable[..., Coroutine[Any, Any, CurrentUser]]:
     """
-    `roles` may always act. The extra `also_without` roles may act only while the organization does NOT have `module`:
-    e.g. waiters may take payment on a plan without the kitchen display, where nobody else is at the counter.
+    `roles` may always act. The `also_without_screen` roles may act too while the business does not run the kitchen display
+    (its kitchen mode is print or none): a place with printed KOTs, or none at all, is small enough that the waiter takes payment.
     """
-    base, extra = set(roles), set(also_without)
+    base, extra = set(roles), set(also_without_screen)
 
     async def dependency(
         user: CurrentUser = Depends(get_current_user),
@@ -367,12 +376,10 @@ def require_roles_by_module(
         redis_client: aioredis.Redis = Depends(get_redis),
     ) -> CurrentUser:
         allowed = set(base)
-        if extra and not (await get_entitlements(db, user.organization_id, redis_client)).has_module(str(module)):
+        if extra and not (await get_entitlements(db, user.organization_id, redis_client)).kitchen_screen:
             allowed |= extra
         if user.role not in allowed:
             raise Forbidden("Your role is not allowed to perform this action")
-        if password_session and user.auth_method != "pwd":
-            raise Forbidden("This action requires a password login", code="password_login_required")
         return user
 
     return dependency

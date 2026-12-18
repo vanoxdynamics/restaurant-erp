@@ -7,6 +7,7 @@ A report is recorded for staff to see; it never marks a bill paid, because nothi
 """
 
 import hmac
+import json
 import ipaddress
 import logging
 import re
@@ -25,8 +26,12 @@ from app.core.enums import Role
 from app.core.errors import NotFound, ValidationFailed
 from app.models.floor import Branch
 from app.models.worldline import WorldlineTransaction
+from app.models.worldline_aggregator import AggregatorTransaction
 from app.modules.billing.service import mask_card_number
-from app.schemas.worldline import WorldlineAck, WorldlinePush, WorldlineTransactionRead
+from app.modules.worldline import crypto
+from app.schemas.worldline import (AggregatorAck, AggregatorEnvelope, AggregatorNotification, WorldlineAck, WorldlinePush,
+                                   WorldlineTransactionRead)
+from pydantic import ValidationError
 
 logger = logging.getLogger("worldline")
 
@@ -83,6 +88,40 @@ async def receive_transaction(payload: WorldlinePush, db: AsyncSession = Depends
         .on_conflict_do_nothing(index_elements=["tid", "rrn", "txn_type", "status", "txn_date", "amount"]))
     await db.commit()
     return WorldlineAck(tid=payload.tid, urn=payload.urn)
+
+
+def _refused(reason: str) -> AggregatorAck:
+    return AggregatorAck(status="FAILED", errorMsg=reason)
+
+
+@router.post("/integrations/worldline/{token}/aggregator-notify", response_model=AggregatorAck,
+             dependencies=[Depends(require_worldline)])
+async def receive_aggregator_notification(body: AggregatorEnvelope, db: AsyncSession = Depends(get_db)):
+    """
+    Worldline's server tells us a UPI / BharatQR payment succeeded. The body is {"data": <AES encrypted JSON>}. A repeat
+    (Worldline retries when it hears nothing) is acknowledged and not stored again. Never pays a bill by itself.
+    Answers 200 with FAILED and a short reason when it cannot take the payment, as their document describes.
+    """
+    if not crypto.configured():
+        raise NotFound("Resource not found")
+    try:
+        note = AggregatorNotification.model_validate(json.loads(crypto.decrypt(body.data)))
+    except (crypto.CryptoError, ValueError, ValidationError):
+        logger.warning("Aggregator notification refused: could not be read")
+        return _refused("Invalid request data.")
+    branch_id = (settings.WORLDLINE_TERMINALS.get(note.tid.upper()) if note.tid else None) \
+        or settings.WORLDLINE_MERCHANTS.get(note.mid.upper())
+    if branch_id is None or await db.get(Branch, branch_id) is None:
+        logger.warning("Aggregator notification refused, merchant %r has no branch: ref_no=%r amount=%s",
+                       note.mid, note.ref_no, note.txn_amount)
+        return _refused("Merchant not found.")
+    values = note.model_dump()
+    values["mpan"] = mask_card_number(note.mpan) if note.mpan else ""
+    await db.execute(
+        insert(AggregatorTransaction).values(id=uuid.uuid4(), branch_id=branch_id, **values)
+        .on_conflict_do_nothing(index_elements=["mid", "ref_no", "primary_id"]))
+    await db.commit()
+    return AggregatorAck(status="SUCCESS")
 
 
 @router.get("/billing/worldline-transactions", response_model=List[WorldlineTransactionRead])

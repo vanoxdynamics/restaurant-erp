@@ -73,6 +73,12 @@ export interface OrgEvent {
 export type SettingKey = 'table_service' | 'kitchen_tickets' | 'quick_sale' | 'barcode' | 'weighed_items' | 'tokens';
 export type BusinessSettings = Record<SettingKey, boolean>;
 
+/**
+ * How a restaurant's or café's orders reach its kitchen: `none` (POS only, no KOTs), `print` (KOTs printed at the counter)
+ * or `screen` (the kitchen display). The server derives it from the `kitchen_tickets` setting and the `kds` module.
+ */
+export type KitchenMode = 'none' | 'print' | 'screen';
+
 export interface BusinessCategories {
   /** `modules`: the modules a business of this type can have (core ones included). */
   categories: { key: string; name: string; settings: BusinessSettings; modules?: string[] }[];
@@ -91,6 +97,9 @@ export interface OrgDetail {
   /** Effective: the category's preset with this business's overrides applied. */
   settings: BusinessSettings;
   settings_overrides: Partial<BusinessSettings>;
+  /** As set up, also while the business is suspended or locked. Shops have none to choose (`has_kitchen` false). */
+  kitchen_mode: KitchenMode;
+  has_kitchen: boolean;
   suspended_at: string | null;
   suspension_reason: string | null;
   created_at: string;
@@ -537,6 +546,9 @@ export const api = {
   makeOpenEnded: (id: string, reason: string, version: number) =>
     request<OrgDetail | Approval>('POST', `/organizations/${id}/subscription/open-ended`, { body: { reason, version } }),
   setModule: (id: string, key: string, body: unknown) => request<OrgDetail>('PUT', `/organizations/${id}/modules/${key}`, { body }),
+  /** Sets the `kitchen_tickets` setting and the kitchen display module together; the business's devices switch at once. */
+  setKitchenMode: (id: string, mode: KitchenMode, reason: string) =>
+    request<OrgDetail>('PUT', `/organizations/${id}/kitchen-mode`, { body: { mode, reason } }),
   clearModule: (id: string, key: string, reason: string) =>
     request<OrgDetail>('DELETE', `/organizations/${id}/modules/${key}`, { query: { reason } }),
   resetOwnerPassword: (id: string, reason: string) =>

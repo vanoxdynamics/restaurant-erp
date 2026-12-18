@@ -4,7 +4,8 @@ Business categories and the workflow settings they preset.
 A category is a preset, not a product: it switches workflow steps on or off. Each organization stores only its overrides
 (`organizations.settings`), so changing a category's preset here changes every organization that has not overridden it.
 Paid features stay modules (app.core.modules); `kitchen_tickets` decides whether a sale makes KOTs at all, and the `kds`
-module decides whether those KOTs go to a screen or to paper.
+module decides whether those KOTs go to a screen or to paper. Together they give the kitchen mode (`kitchen_mode`): none, print
+or screen. Rules about the kitchen use the mode, never the module alone.
 """
 
 from typing import Any, Dict, Mapping, Optional
@@ -54,6 +55,21 @@ PRESETS: Dict[str, Dict[str, bool]] = {
     BusinessCategory.HARDWARE.value: {TABLE_SERVICE: False, KITCHEN_TICKETS: False, QUICK_SALE: True, BARCODE: True,
                                       WEIGHED_ITEMS: False, TOKENS: False},
 }
+
+
+# How a business's kitchen gets its orders: the one choice the platform console makes for a restaurant or café. Not stored:
+# it follows from `kitchen_tickets` and the `kds` module, so the two can never disagree with it.
+KITCHEN_MODE_NONE = "none"  # no KOTs: the counter bills what it sells (POS only)
+KITCHEN_MODE_PRINT = "print"  # KOTs go to the kitchen on paper, printed at the counter
+KITCHEN_MODE_SCREEN = "screen"  # KOTs go to the kitchen display, one per prep station
+KITCHEN_MODES = (KITCHEN_MODE_NONE, KITCHEN_MODE_PRINT, KITCHEN_MODE_SCREEN)
+
+
+def kitchen_mode(kitchen_tickets: bool, kitchen_display: bool) -> str:
+    """No KOTs at all without `kitchen_tickets`, whatever the plan; with them, the kitchen display decides screen or paper."""
+    if not kitchen_tickets:
+        return KITCHEN_MODE_NONE
+    return KITCHEN_MODE_SCREEN if kitchen_display else KITCHEN_MODE_PRINT
 
 
 def clean_overrides(overrides: Optional[Mapping[str, Any]]) -> Dict[str, bool]:

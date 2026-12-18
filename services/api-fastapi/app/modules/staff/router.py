@@ -7,15 +7,14 @@ from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import (
-    CurrentUser, bearer, get_current_user, get_current_user_pending_change, require_device, require_roles, require_roles_by_module,
-    resolve_branch_id, revoke_session_token,
+    CurrentUser, bearer, get_current_user, get_current_user_pending_change, require_device, require_roles,
+    require_roles_unless_kitchen_screen, resolve_branch_id, revoke_session_token,
 )
 from app.core.security import decode_access_token
 from app.core.database import get_db
 from app.core.enums import Role, ShiftStatus
 from app.core.errors import Forbidden, NotFound
 from app.core.lookups import get_or_404
-from app.core.modules import ModuleKey
 from app.core.pagination import PageParams, page_params
 from app.core.redis import get_redis
 from app.models.devices import Device
@@ -248,8 +247,8 @@ async def delete_staff(
     await service.delete_staff(db, user, staff_id)
 
 
-cash_day_roles = require_roles_by_module((Role.OWNER, Role.MANAGER, Role.CASHIER), module=ModuleKey.KDS,
-                                         also_without=(Role.WAITER,))
+# The cash day belongs to whoever takes payment: waiters too where there is no kitchen display (see billing's cashier_roles).
+cash_day_roles = require_roles_unless_kitchen_screen((Role.OWNER, Role.MANAGER, Role.CASHIER), also_without_screen=(Role.WAITER,))
 
 
 @router.get("/cash-day", response_model=CashDayRead)

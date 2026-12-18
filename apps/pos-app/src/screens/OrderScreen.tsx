@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { Badge, BadgeProps, Button, colors, fonts, humanizeLabel, radii, spacing, typography } from '@repo/shared-ui';
 import { formatPaiseToRupees, StaffRole } from '@repo/shared-utils';
@@ -17,6 +18,7 @@ import {
   useOrderTickets,
   useOrderVoidRequests,
   useRequestVoid,
+  useSaveOrderItems,
   useSendToKitchen,
   useTransferTable,
   useVoidTicket,
@@ -32,6 +34,7 @@ import { useCartStore } from '../stores/cartStore';
 import { useDeviceStore } from '../stores/deviceStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useKitchenPlan } from '../plan';
+import { sendLabel } from '../kitchenPlan';
 import { useKotPrinting } from '../printing/useKotPrinting';
 
 const EMPTY_CART: CartLine[] = [];
@@ -67,7 +70,10 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
   // A cashier only bills. Where the kitchen works from paper, they may still print a KOT for a counter order; with the
   // kitchen screen, sending orders to the kitchen and moving tables is the floor's job.
   const cashier = role === StaffRole.CASHIER;
-  const sends = !cashier || plan.slip;
+  // POS only (kitchen mode `none`): nothing goes to the kitchen. The order is saved as it is and billed; a waiter's phone saves
+  // it for the counter to bill.
+  const posOnly = !plan.kots;
+  const sends = plan.kots && (!cashier || plan.slip);
 
   const orderQuery = useOrder(orderId);
   const ticketsQuery = useOrderTickets(orderId);
@@ -89,6 +95,8 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
   }, [voidRequestsQuery.data]);
 
   const send = useSendToKitchen();
+  const save = useSaveOrderItems();
+  const queryClient = useQueryClient();
   const cancelLine = useCancelOrderLine();
   const advanceTicket = useAdvanceTicket();
   const requestVoid = useRequestVoid();
@@ -105,9 +113,15 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
   const [error, setError] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savingFor, setSavingFor] = useState<'save' | 'bill' | null>(null);
 
-  // Lines saved on the order but not yet fired (e.g. a send that failed half way).
-  const unsentLines = (order?.lines ?? []).filter((l) => l.status === 'ordered');
+  // Lines saved on the order but not yet fired (e.g. a send that failed half way). Without KOTs nothing is ever fired: the
+  // saved lines are simply the order (`savedLines`). On an order that is no longer open, unfired lines were billed without a
+  // KOT (while the business used none): they are on the bill, not waiting for the kitchen.
+  const open = order?.status === 'active';
+  const unfired = (order?.lines ?? []).filter((l) => l.status === 'ordered');
+  const unsentLines = posOnly || !open ? [] : unfired;
+  const savedLines = posOnly ? (order?.lines ?? []).filter((l) => l.status !== 'cancelled') : open ? [] : unfired;
   const cartTotal = cart.reduce((n, c) => n + c.unit_price_paise * c.quantity, 0);
   const cartCount = cart.reduce((n, c) => n + c.quantity, 0) + unsentLines.reduce((n, l) => n + l.quantity, 0);
   const pendingTotal = cartTotal + unsentLines.reduce((n, l) => n + l.line_total_paise, 0);
@@ -123,6 +137,9 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
   );
   const lineById = useMemo(() => new Map((order?.lines ?? []).map((l) => [l.id, l])), [order]);
   const editable = order?.status === 'active';
+  // Bill from this screen: the roles that take payment, on a device that can (never a waiter's phone), while the order is open.
+  const billHere = !!onBill && plan.canBill(role) && !!order && ['active', 'billed'].includes(order.status);
+  const hasLines = (order?.lines ?? []).some((l) => l.status !== 'cancelled');
 
   const unpick = (item: MenuItem) => {
     const line = [...cart].reverse().find((c) => c.item_id === item.id);
@@ -164,8 +181,48 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
       // The order is already with the kitchen; a KOT that fails to print stays "not printed" with a way to retry.
       kotPrint.printNew(onPaper);
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'kitchen_tickets_off') {
+        // The business stopped using KOTs since this screen last checked (it re-checks every minute). The kitchen refuses a
+        // send only after the items were saved, so they are on the order: empty the cart (sending it again would add them
+        // twice) and switch this screen to POS only.
+        clear(orderId);
+        void queryClient.invalidateQueries({ queryKey: ['entitlements'] });
+        setNotice('This business no longer sends orders to the kitchen. The items are saved on the order; bill them at the counter.');
+        return;
+      }
       setError(errorText(e));
     }
+  };
+
+  /** POS only: put the cart on the order. Nothing goes to the kitchen. */
+  const saveCart = async (): Promise<boolean> => {
+    if (!order || cart.length === 0) return true;
+    setError(null);
+    try {
+      await save.mutateAsync({ orderId, version: order.version, cart });
+      clear(orderId);
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      return false;
+    }
+  };
+
+  const saveForLater = async () => {
+    setNotice(null);
+    setSavingFor('save');
+    const saved = await saveCart();
+    setSavingFor(null);
+    if (!saved) return;
+    setNotice(billHere ? 'Saved on the order.' : 'Saved. The counter bills it.');
+    if (!wide) setTab('order');
+  };
+
+  const saveAndBill = async () => {
+    setSavingFor('bill');
+    const saved = editable ? await saveCart() : true;
+    setSavingFor(null);
+    if (saved) onBill?.();
   };
 
   const markServed = async (ticket: KitchenTicket) => {
@@ -180,7 +237,7 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
   const removeUnsent = async (line: OrderLine) => {
     setError(null);
     try {
-      await cancelLine.mutateAsync({ orderId, lineId: line.id, reason: 'Removed before sending' });
+      await cancelLine.mutateAsync({ orderId, lineId: line.id, reason: posOnly ? 'Removed from the order' : 'Removed before sending' });
     } catch (e) {
       setError(errorText(e));
     }
@@ -190,6 +247,13 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
     if (!voidTicket) return;
     setSheetError(null);
     try {
+      if (voidTicket.fulfilment !== 'slip' && !plan.screen) {
+        // Left on a kitchen screen the business no longer uses: no kitchen can approve a request, so a manager cancels it here.
+        const voided = await voidTicketNow.mutateAsync({ kotId: voidTicket.id, reason, approverPin: approverPin ?? '', orderId });
+        setNotice(`KOT ${voided.kot_number.split('-').pop()} cancelled.`);
+        setVoidTicket(null);
+        return;
+      }
       if (voidTicket.fulfilment === 'slip') {
         const voided = await voidTicketNow.mutateAsync({ kotId: voidTicket.id, reason, approverPin: approverPin ?? '', orderId });
         const label = `KOT ${voided.kot_number.split('-').pop()}`;
@@ -277,27 +341,56 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
             icon={<Icon name="shuffle" size={16} color={colors.text} />}
           />
         ) : null}
-        {onBill && plan.canBill(role) && order && ['active', 'billed'].includes(order.status) && order.lines.length > 0 ? (
-          <Button
-            title={order.status === 'billed' ? 'Payment' : 'Bill'}
-            variant={sends ? 'secondary' : 'primary'}
-            onPress={onBill}
-            disabled={cartCount > 0}
-            size={sends ? 'md' : 'lg'}
-            style={sends ? undefined : { flex: 1 }}
-          />
-        ) : null}
-        {sends ? (
-        <Button
-          // Without a kitchen screen the order goes to the kitchen on paper: the waiter prints the KOT and hands it over.
-          title={`${plan.slip ? (atCounter ? 'Send KOT' : 'Print KOT') : 'Send to kitchen'}${cartCount ? ` · ${cartCount}` : ''}`}
-          onPress={sendToKitchen}
-          disabled={!editable || cartCount === 0}
-          loading={send.isPending}
-          style={{ flex: 1 }}
-          size="lg"
-        />
-        ) : null}
+        {posOnly ? (
+          <>
+            {/* No KOTs: save what was picked (a table orders more later), or save and bill in one go. */}
+            {editable && cartCount > 0 ? (
+              <Button
+                title={`${billHere ? 'Save' : sendLabel(plan, atCounter)} · ${cartCount}`}
+                variant={billHere ? 'secondary' : 'primary'}
+                onPress={saveForLater}
+                disabled={savingFor === 'bill'}
+                loading={savingFor === 'save'}
+                size={billHere ? 'md' : 'lg'}
+                style={billHere ? undefined : { flex: 1 }}
+              />
+            ) : null}
+            {billHere ? (
+              <Button
+                title={order?.status === 'billed' ? 'Payment' : editable && cartCount > 0 ? 'Save & bill' : 'Bill'}
+                onPress={saveAndBill}
+                disabled={(!hasLines && cartCount === 0) || savingFor === 'save'}
+                loading={savingFor === 'bill'}
+                size="lg"
+                style={{ flex: 1 }}
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
+            {billHere && order && order.lines.length > 0 ? (
+              <Button
+                title={order.status === 'billed' ? 'Payment' : 'Bill'}
+                variant={sends ? 'secondary' : 'primary'}
+                onPress={onBill}
+                disabled={cartCount > 0}
+                size={sends ? 'md' : 'lg'}
+                style={sends ? undefined : { flex: 1 }}
+              />
+            ) : null}
+            {sends ? (
+              <Button
+                // Without a kitchen screen the order goes to the kitchen on paper: the waiter prints the KOT and hands it over.
+                title={`${sendLabel(plan, atCounter)}${cartCount ? ` · ${cartCount}` : ''}`}
+                onPress={sendToKitchen}
+                disabled={!editable || cartCount === 0}
+                loading={send.isPending}
+                style={{ flex: 1 }}
+                size="lg"
+              />
+            ) : null}
+          </>
+        )}
       </View>
       {!editable && order ? <Text style={styles.lockedNote}>This order is {order.status}; it can no longer be changed.</Text> : null}
     </View>
@@ -364,15 +457,47 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
           </View>
         ))}
 
-        {/* Sent */}
+        {/* POS only: what is on the order, to be billed as it is (or, later, what was billed that way) */}
+        {posOnly || savedLines.length > 0 ? (
+          <>
+            <Text style={[styles.sectionTitle, { marginTop: spacing.xl }]}>{posOnly ? 'On this order' : 'Billed without KOT'}</Text>
+            {savedLines.length === 0 ? <Text style={styles.empty}>Nothing saved yet.</Text> : null}
+            {savedLines.map((line) => (
+              <View key={line.id} style={styles.cartRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.lineName}>
+                    {line.quantity} × {line.name}
+                    {line.variant_name ? ` (${line.variant_name})` : ''}
+                  </Text>
+                  {line.modifiers.length || line.notes ? (
+                    <Text style={styles.lineMeta}>{[...line.modifiers, line.notes].filter(Boolean).join(', ')}</Text>
+                  ) : null}
+                </View>
+                <Text style={styles.lineTotal}>{money(line.line_total_paise)}</Text>
+                {editable && line.status === 'ordered' ? (
+                  <Pressable onPress={() => removeUnsent(line)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${line.name}`}>
+                    <Icon name="trash-2" size={18} color={colors.danger} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        {/* Sent (without KOTs, only tickets left over from before the business stopped using them) */}
+        {plan.kots || sentTickets.length > 0 ? (
+        <>
         <Text style={[styles.sectionTitle, { marginTop: spacing.xl }]}>{plan.slip ? 'KOTs' : 'Sent to kitchen'}</Text>
         <QueryState query={ticketsQuery} isEmpty={sentTickets.length === 0} emptyText="Nothing sent yet.">
           {sentTickets.map((ticket) => {
             const voidable = editable && (ticket.status === 'queued' || ticket.status === 'preparing' || ticket.status === 'ready');
             const request = latestRequest.get(ticket.id);
             const onPaper = ticket.fulfilment === 'slip';
+            // A kitchen-screen ticket left over after the business stopped using the kitchen screen: no kitchen sees it any
+            // more, so the floor marks it served or a manager cancels it, whatever stage it reached.
+            const leftover = !onPaper && !plan.screen;
             // Only the kitchen screen has stages (preparing, ready). A paper KOT is just printed: nothing to mark.
-            const servable = !onPaper && ticket.status === 'ready';
+            const servable = !onPaper && (ticket.status === 'ready' || (leftover && (ticket.status === 'queued' || ticket.status === 'preparing')));
             const unprinted = onPaper && ticket.status === 'queued' && ticket.print_count === 0;
             const job = kotPrint.jobFor(ticket.id);
             const voidOwed = onPaper && ticket.status === 'voided' && ticket.print_count > 0 && !ticket.void_printed;
@@ -454,7 +579,7 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
                     ) : null}
                   </View>
                 ) : null}
-                {voidable && onPaper ? (
+                {voidable && (onPaper || leftover) ? (
                   <Button
                     title="Cancel ticket"
                     variant="ghost"
@@ -492,6 +617,8 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
             );
           })}
         </QueryState>
+        </>
+        ) : null}
       </ScrollView>
 
       {footer}
@@ -558,7 +685,7 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({ orderId, title, onBack
       />
       <VoidRequestSheet
         ticket={voidTicket}
-        withManagerPin={voidTicket?.fulfilment === 'slip'}
+        withManagerPin={voidTicket?.fulfilment === 'slip' || !plan.screen}
         loading={requestVoid.isPending || voidTicketNow.isPending}
         error={sheetError}
         onClose={() => setVoidTicket(null)}

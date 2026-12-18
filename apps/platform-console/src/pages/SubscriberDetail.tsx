@@ -2,16 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { currentEnd, days, describeAccess, explainRefusal, factsOf, graceDays, isStale, shortens } from '../access';
-import { api, isApproval, newKey, type BillingTerm, type ChangePreview, type Effective, type ModuleState, type OrgDetail, type Plan, type SettingKey } from '../api';
+import { api, isApproval, newKey, type BillingTerm, type ChangePreview, type Effective, type KitchenMode, type ModuleState, type OrgDetail, type Plan, type SettingKey } from '../api';
 import { useCan } from '../auth';
 import { date, label, localToIso, money, relativeDays } from '../format';
 import { AccessCard, PENDING_TOAST, RemoveEndDateDialog, SetDurationDialog, ShorteningNote, SwitchDialog, useRefresh, type AccessDialog } from './access';
 import { InvoiceTable } from './invoices';
+import { hasKitchen, KITCHEN_MODES, kitchenModeLabel, kitchenSwitchNote } from '../kitchen';
 import { Icon } from '../icons';
 import { Badge, CopyButton, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Segmented, Switch, useToast } from '../ui';
 
 type Dialog = null | AccessDialog | 'cancel' | 'activate' | 'change' | 'impersonate' | 'ownerPassword' | 'profile' | 'business'
-  | { module: ModuleState; enable: boolean };
+  | { module: ModuleState; enable: boolean } | { kitchen: KitchenMode };
 
 export function SubscriberDetailPage() {
   const { id = '' } = useParams();
@@ -51,7 +52,9 @@ export function SubscriberDetailPage() {
               {can.manageBilling && <> <button className="btn small ghost" onClick={() => setDialog('business')}>Change…</button></>}
               <div className="muted">
                 {OWN_MODULE.includes(org.category) ? 'Runs its own shop module' : <>
-                  {(Object.keys(org.settings) as SettingKey[]).filter((k) => org.settings[k]).map((k) => categories.data?.setting_labels[k] ?? label(k)).join(' · ') || 'Basic billing only'}
+                  {[...(org.has_kitchen ? [kitchenModeLabel(org.kitchen_mode)] : []),
+                    ...(Object.keys(org.settings) as SettingKey[]).filter((k) => org.settings[k] && !(org.has_kitchen && k === 'kitchen_tickets'))
+                      .map((k) => categories.data?.setting_labels[k] ?? label(k))].join(' · ') || 'Basic billing only'}
                   {Object.keys(org.settings_overrides).length > 0 && ' (customised)'}
                 </>}
               </div>
@@ -93,6 +96,8 @@ export function SubscriberDetailPage() {
         </section>
       </div>
 
+      {org.has_kitchen && <KitchenCard org={org} canEdit={can.manageBilling} onChoose={(mode) => setDialog({ kitchen: mode })} />}
+
       <ModulesCard org={org} blocked={org.access === 'blocked' ? describeAccess(factsOf(org)).badge : null} canEdit={can.manageBilling} onToggle={(m, enable) => setDialog({ module: m, enable })} />
 
       <InvoicesCard org={org} canIssue={can.manageBilling && !!sub?.current_period_end && sub.status !== 'trialing'} />
@@ -121,7 +126,8 @@ export function SubscriberDetailPage() {
       {dialog === 'ownerPassword' && <OwnerPasswordDialog org={org} onClose={close} />}
       {dialog === 'profile' && <ProfileDialog org={org} onClose={close} />}
       {dialog === 'business' && categories.data && <BusinessDialog org={org} catalog={categories.data} onClose={close} />}
-      {dialog && typeof dialog === 'object' && <ModuleDialog org={org} module={dialog.module} enable={dialog.enable} onClose={close} />}
+      {dialog && typeof dialog === 'object' && 'module' in dialog && <ModuleDialog org={org} module={dialog.module} enable={dialog.enable} onClose={close} />}
+      {dialog && typeof dialog === 'object' && 'kitchen' in dialog && <KitchenModeDialog org={org} mode={dialog.kitchen} onClose={close} />}
     </>
   );
 }
@@ -189,6 +195,9 @@ function ModulesCard({ org, blocked, canEdit, onToggle }: { org: OrgDetail; bloc
           <tbody>
             {org.modules.map((m) => {
               const src = SOURCE[m.source] ?? { text: label(m.source), tone: '' };
+              // A restaurant's or café's kitchen display is part of its kitchen mode, normally set in the Kitchen orders card.
+              // The switch stays for a dated trial, which that card does not give.
+              const viaKitchen = org.has_kitchen && m.key === 'kds';
               const locked = m.is_core || m.source === 'platform_disabled' || blocked !== null;
               return (
                 <tr key={m.key}>
@@ -203,6 +212,7 @@ function ModulesCard({ org, blocked, canEdit, onToggle }: { org: OrgDetail; bloc
                         {canEdit && <button className="btn small ghost" onClick={() => clear.mutate(m.key)} disabled={clear.isPending}>Remove</button>}
                       </>
                     ) : <span className="muted">—</span>}
+                    {viaKitchen && <div className="muted">Set by Kitchen orders (KOT) above; switch it here only for a dated trial.</div>}
                   </td>
                   <td className="right">
                     <Switch label={`${m.name} enabled`} checked={m.enabled && !blocked} disabled={!canEdit || locked} onChange={(v) => onToggle(m, v)} />
@@ -233,6 +243,62 @@ function ModuleDialog({ org, module: m, enable, onClose }: { org: OrgDetail; mod
         <input id="mod-exp" className="input" type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
       </Field>
     </ReasonDialog>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ kitchen orders
+
+/**
+ * How a restaurant's or café's orders reach the kitchen: POS only (no KOT), KOTs printed at the counter, or the kitchen display.
+ * One choice here sets both the KOT setting and the kitchen display module; the business's devices pick it up within a minute.
+ */
+function KitchenCard({ org, canEdit, onChoose }: { org: OrgDetail; canEdit: boolean; onChoose: (mode: KitchenMode) => void }) {
+  const display = org.modules.find((m) => m.key === 'kds');
+  const screenOff = display?.source === 'platform_disabled';
+  const until = org.kitchen_mode === 'screen' && display?.override?.active && display.override.enabled ? display.override.expires_at : null;
+  return (
+    <section className="card" aria-labelledby="kitchen-head">
+      <div className="card-head">
+        <h2 id="kitchen-head">Kitchen orders (KOT)</h2>
+        <Badge value={kitchenModeLabel(org.kitchen_mode)} tone="info" />
+      </div>
+      <p className="muted" style={{ marginTop: 0 }}>How this business sends orders to its kitchen. Its devices switch within a minute of saving.</p>
+      <ul className="module-pick" role="radiogroup" aria-label="Kitchen orders">
+        {KITCHEN_MODES.map((m) => {
+          const current = org.kitchen_mode === m.value;
+          const blocked = m.value === 'screen' && screenOff && !current;
+          return (
+            <li key={m.value}>
+              <label>
+                <input type="radio" name="kitchen-mode" value={m.value} checked={current} disabled={!canEdit || blocked}
+                  onChange={() => onChoose(m.value)} />
+                <span>
+                  <strong>{m.label}</strong>
+                  {current && <> <Badge value="current" tone="good" /></>}
+                  {blocked && <> <Badge value="kitchen display off platform-wide" tone="bad" /></>}
+                  <span className="muted" style={{ display: 'block' }}>{m.text}</span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      {until && <p className="muted" style={{ marginBottom: 0 }}>The kitchen display is on until {date(until)} (module override). After that KOTs print.</p>}
+    </section>
+  );
+}
+
+function KitchenModeDialog({ org, mode, onClose }: { org: OrgDetail; mode: KitchenMode; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(org.id);
+  const run = useMutation({
+    mutationFn: (reason: string) => api.setKitchenMode(org.id, mode, reason),
+    onSuccess: async () => { await refresh(); toast(`Kitchen orders: ${kitchenModeLabel(mode)}`); onClose(); },
+  });
+  return (
+    <ReasonDialog title={`Switch to ${kitchenModeLabel(mode)}`} confirm="Switch" busy={run.isPending} error={run.error}
+      lead={`${org.name} is on ${kitchenModeLabel(org.kitchen_mode)}. ${kitchenSwitchNote(org.kitchen_mode, mode)}`}
+      onSubmit={(r) => run.mutate(r)} onClose={onClose} />
   );
 }
 
@@ -293,7 +359,9 @@ function BusinessDialog({ org, catalog, onClose }: { org: OrgDetail; catalog: No
   const [category, setCategory] = useState(org.category);
   const [overrides, setOverrides] = useState<Partial<Record<SettingKey, boolean>>>(org.settings_overrides);
   const preset = catalog.categories.find((c) => c.key === category)?.settings;
-  const keys = Object.keys(catalog.setting_labels) as SettingKey[];
+  // A restaurant's or café's KOTs are set in the Kitchen orders card, together with the kitchen display.
+  const kitchenType = hasKitchen(catalog.categories.find((c) => c.key === category)?.modules);
+  const keys = (Object.keys(catalog.setting_labels) as SettingKey[]).filter((k) => !(kitchenType && k === 'kitchen_tickets'));
   const run = useMutation({
     mutationFn: (reason: string) => api.updateOrganization(org.id, { category, settings: overrides, reason }),
     onSuccess: async () => { await refresh(); toast('Business type saved'); onClose(); },
@@ -313,7 +381,7 @@ function BusinessDialog({ org, catalog, onClose }: { org: OrgDetail; catalog: No
       </Field>
       {OWN_MODULE.includes(category) ? (
         <p className="muted" style={{ marginBottom: 12 }}>This type runs its own shop module; the workflow settings do not apply to it.</p>
-      ) : <table style={{ marginBottom: 12 }}>
+      ) : <>{kitchenType && <p className="muted" style={{ margin: '0 0 8px' }}>Kitchen orders (KOT) are set in the Kitchen orders card.</p>}<table style={{ marginBottom: 12 }}>
         <thead><tr><th>Setting</th><th>Preset</th><th>For this business</th></tr></thead>
         <tbody>
           {keys.map((k) => (
@@ -330,7 +398,7 @@ function BusinessDialog({ org, catalog, onClose }: { org: OrgDetail; catalog: No
             </tr>
           ))}
         </tbody>
-      </table>}
+      </table></>}
     </ReasonDialog>
   );
 }

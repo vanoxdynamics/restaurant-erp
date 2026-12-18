@@ -15,10 +15,9 @@ from sqlalchemy.orm import selectinload
 
 from app.core.audit import record_audit
 from app.core.auth import CurrentUser, require_branch_access, resolve_approver, resolve_branch_id
-from app.core.business import KITCHEN_TICKETS
+from app.core.business import KITCHEN_MODE_NONE, KITCHEN_MODE_SCREEN
 from app.core.clock import utcnow
 from app.core.entitlements import get_entitlements
-from app.core.modules import ModuleKey
 from app.core.config import settings
 from app.core.enums import (
     AuditAction,
@@ -106,12 +105,12 @@ async def generate_bill(
     unfired = [i for i in lines if i.status == OrderItemStatus.ORDERED.value]
     fired_kots = []
     if unfired:
-        ent = await get_entitlements(db, user.organization_id, redis_client)
-        if not ent.setting(KITCHEN_TICKETS):
-            pass  # a shop without a kitchen: nothing is sent anywhere, items are billed as they are
+        mode = (await get_entitlements(db, user.organization_id, redis_client)).kitchen_mode
+        if mode == KITCHEN_MODE_NONE:
+            pass  # no KOTs (a shop, or a restaurant billing without a kitchen ticket): items are billed as they are
         elif order.order_type == OrderType.COUNTER_SALE.value:
             # A café's counter sale: billing it also sends it to the kitchen, in one action at the counter.
-            fired_kots = await make_kots(db, user, order, unfired, kds=ent.has_module(ModuleKey.KDS))
+            fired_kots = await make_kots(db, user, order, unfired, kds=mode == KITCHEN_MODE_SCREEN)
         else:
             raise Conflict("Fire all items to the kitchen before billing", code="unfired_items",
                            details={"order_item_ids": [str(i.id) for i in unfired]})

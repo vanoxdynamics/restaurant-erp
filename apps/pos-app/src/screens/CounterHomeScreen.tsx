@@ -80,7 +80,7 @@ export const CounterHomeScreen: React.FC<CounterHomeProps> = ({ onOpenOrder, onO
       <TopBar title="Counter" subtitle={device.branchName} />
       <View style={styles.actions}>
         <Button title="New order" onPress={onNewOrder} icon={<Icon name="plus" size={16} color={colors.textInverse} />} style={{ flex: 1 }} />
-        <Button title="KOT printer" variant="secondary" onPress={onPrinter} icon={<Icon name="printer" size={16} color={colors.text} />} />
+        <Button title={plan.slip ? 'KOT printer' : 'Printer'} variant="secondary" onPress={onPrinter} icon={<Icon name="printer" size={16} color={colors.text} />} />
         {canBill ? (
           <Button title={cashButtonLabel(cashDay?.status)} variant="secondary" onPress={onDayEnd} icon={<Icon name={cashDay?.status === 'open' ? 'moon' : 'sun'} size={16} color={colors.text} />} />
         ) : null}

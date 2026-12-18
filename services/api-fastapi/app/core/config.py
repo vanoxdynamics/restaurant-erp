@@ -82,6 +82,11 @@ class Settings(BaseSettings):
     WORLDLINE_PUSH_TOKEN: str = ""  # secret part of the URL given to Worldline: 32+ characters, never commit it
     WORLDLINE_ALLOWED_IPS: Annotated[List[str], NoDecode] = []  # addresses or CIDRs; empty = any
     WORLDLINE_TERMINALS: Annotated[Dict[str, uuid.UUID], NoDecode] = {}  # "TID=branch-uuid,TID=branch-uuid"
+    # Aggregator notifications (UPI / BharatQR): the body is AES encrypted with a key Worldline shares at onboarding.
+    # Switched off until both the key and the mode are set.
+    WORLDLINE_MERCHANTS: Annotated[Dict[str, uuid.UUID], NoDecode] = {}  # "MID=branch-uuid,MID=branch-uuid"
+    WORLDLINE_AGG_AES_KEY: str = ""  # 32, 48 or 64 hex characters (AES-128/192/256), or a 16/24/32 character text key
+    WORLDLINE_AGG_AES_MODE: str = ""  # "ecb", "cbc" (16-byte IV in front of the data) or "cbc-zero-iv"
 
     # Business rules
     DEFAULT_TIMEZONE: str = "Asia/Kolkata"
@@ -154,7 +159,23 @@ class Settings(BaseSettings):
             ipaddress.ip_network(cidr, strict=False)
         return cidrs
 
-    @field_validator("WORLDLINE_TERMINALS", mode="before")
+    @field_validator("WORLDLINE_AGG_AES_MODE")
+    @classmethod
+    def validate_worldline_aes_mode(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v not in ("", "ecb", "cbc", "cbc-zero-iv"):
+            raise ValueError("WORLDLINE_AGG_AES_MODE must be ecb, cbc or cbc-zero-iv")
+        return v
+
+    @field_validator("WORLDLINE_AGG_AES_KEY")
+    @classmethod
+    def validate_worldline_aes_key(cls, v: str) -> str:
+        v = v.strip()
+        if v and not (re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64}", v) or len(v) in (16, 24, 32)):
+            raise ValueError("WORLDLINE_AGG_AES_KEY must be 32/48/64 hex characters or a 16/24/32 character key")
+        return v
+
+    @field_validator("WORLDLINE_TERMINALS", "WORLDLINE_MERCHANTS", mode="before")
     @classmethod
     def assemble_worldline_terminals(cls, v: object) -> object:
         if not isinstance(v, str):

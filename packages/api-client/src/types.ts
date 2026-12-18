@@ -713,6 +713,20 @@ export const RESTAURANT_SETTINGS: BusinessSettings = {
   table_service: true, kitchen_tickets: true, quick_sale: false, barcode: false, weighed_items: false, tokens: false,
 };
 
+/**
+ * How orders reach the kitchen, chosen per business in the platform console:
+ * - `none`: POS only. No KOTs; the counter bills what it sells.
+ * - `print`: KOTs printed at the counter and carried to the kitchen.
+ * - `screen`: KOTs on the kitchen display, one per prep station.
+ */
+export type KitchenMode = 'none' | 'print' | 'screen';
+
+/** The kitchen mode from its two sources, for a server too old to send it: no KOTs at all, else screen with the kitchen display. */
+export function kitchenModeOf(settings: Pick<BusinessSettings, 'kitchen_tickets'>, modules: string[]): KitchenMode {
+  if (!settings.kitchen_tickets) return 'none';
+  return modules.includes('kds') ? 'screen' : 'print';
+}
+
 /** The parts of the subscription the apps act on. */
 export interface Entitlements {
   access: 'full' | 'read_only' | 'blocked';
@@ -721,6 +735,8 @@ export interface Entitlements {
   modules: string[];
   category: BusinessCategory;
   settings: BusinessSettings;
+  /** How orders reach the kitchen. Decide kitchen screens and buttons on this, never on the `kds` module alone. */
+  kitchen_mode: KitchenMode;
 }
 
 /** An item the waiter has added but not yet sent to the kitchen. */

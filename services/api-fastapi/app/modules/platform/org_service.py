@@ -29,7 +29,7 @@ from app.models.invoicing import Invoice
 from app.models.organization import Organization
 from app.models.staff import StaffUser
 from app.models.subscription import OrganizationModule, Plan, PlanModule, PlatformModule, Subscription, SubscriptionEvent
-from app.modules.platform import billing_service
+from app.modules.platform import billing_service, kitchen_service
 from app.core.enums import AlertSeverity
 from app.modules.platform.alerts import raise_alert
 from app.modules.platform.audit import RequestMeta, append_audit
@@ -307,6 +307,7 @@ async def organization_detail(db: AsyncSession, org_id: uuid.UUID) -> Dict[str, 
         "id": org.id, "name": org.name, "slug": org.slug, "legal_name": org.legal_name, "billing_email": org.billing_email,
         "country": org.country, "status": org.status, "suspended_at": org.suspended_at, "category": org.category,
         "settings": effective_settings(org.category, org.settings), "settings_overrides": clean_overrides(org.settings),
+        "kitchen_mode": await kitchen_service.configured_kitchen_mode(db, org), "has_kitchen": kitchen_service.has_kitchen(org.category),
         "suspension_reason": org.suspension_reason, "created_at": org.created_at, "subscription": sub_view,
         "access": ent.access, "access_ends_at": ent.access_ends_at, "block_reason": ent.block_reason,
         "when_enabled": when_enabled, "default_grace_days": settings.SUBSCRIPTION_GRACE_DAYS,

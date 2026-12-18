@@ -89,6 +89,18 @@ class BusinessSettings(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
+KitchenMode = Literal["none", "print", "screen"]
+
+
+class KitchenModeBody(BaseModel):
+    """
+    How a restaurant's or café's orders reach its kitchen: `none` (POS only: no KOTs, the counter bills what it sells),
+    `print` (KOTs printed at the counter and carried to the kitchen) or `screen` (KOTs on the kitchen display).
+    """
+    mode: KitchenMode
+    reason: Reason
+
+
 class BusinessCategoryRead(BaseModel):
     key: str
     name: str
@@ -208,6 +220,10 @@ class OrganizationDetail(BaseModel):
     category: str = "restaurant"
     settings: Dict[str, bool] = {}  # effective (preset + overrides)
     settings_overrides: Dict[str, bool] = {}
+    # How orders reach the kitchen, as configured (whatever the business's access): none, print or screen. Set it with
+    # PUT /organizations/{id}/kitchen-mode; only restaurants and cafés (`has_kitchen`) offer the choice.
+    kitchen_mode: KitchenMode = "print"
+    has_kitchen: bool = False
     suspended_at: Optional[datetime]
     suspension_reason: Optional[str]
     created_at: datetime

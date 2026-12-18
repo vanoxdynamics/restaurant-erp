@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit
+from app.core.business import KITCHEN_MODE_NONE
 from app.core.auth import (
     DEVICE_TOKEN_TYPE,
     CurrentUser,
@@ -309,10 +310,14 @@ def _map_staff_integrity(exc: IntegrityError) -> Conflict:
 
 
 def _require_kitchen_display_for(role: Role, ent) -> None:
-    """Kitchen accounts exist to use the kitchen screen; a plan without it has no use for them."""
-    if role == Role.KITCHEN and not ent.has_module("kds"):
-        raise Forbidden("The kitchen display is not part of your plan, so kitchen accounts cannot be created",
-                        code="module_disabled", details={"module": "kds"})
+    """Kitchen accounts exist to use the kitchen screen; a business whose kitchen works from paper, or has no KOTs, has no use for them."""
+    if role != Role.KITCHEN or ent.kitchen_screen:
+        return
+    if ent.kitchen_mode == KITCHEN_MODE_NONE:
+        raise Forbidden("This business does not send orders to the kitchen, so kitchen accounts cannot be created",
+                        code="kitchen_tickets_off", details={"kitchen_mode": ent.kitchen_mode})
+    raise Forbidden("The kitchen display is not part of your plan, so kitchen accounts cannot be created",
+                    code="module_disabled", details={"module": "kds"})
 
 
 async def create_staff(db: AsyncSession, actor: CurrentUser, payload: StaffUserCreate) -> StaffUser:

@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { describeAccess, factsOfRow } from '../access';
-import { api, newKey, type AccessStateFilter, type BillingTerm, type BusinessCategories, type GlobalModule, type Plan } from '../api';
+import { api, newKey, type AccessStateFilter, type BillingTerm, type BusinessCategories, type GlobalModule, type KitchenMode, type Plan } from '../api';
 import { useCan } from '../auth';
 import { date, label, money, relativeDays } from '../format';
+import { hasKitchen, KITCHEN_MODES, kitchenModeChoice, kitchenModeLabel, planKitchenMode } from '../kitchen';
 import { modulesFor, toggleModule } from '../modules';
 import { Badge, ErrorBox, Field, Loading, Modal, PageHead, Pager, Segmented, useDebounced, useToast } from '../ui';
 
@@ -165,12 +166,21 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
   const fromPlan = new Set(ofType.filter((m) => !m.is_core && plan?.module_keys.includes(m.key)).map((m) => m.key));
   const [picked, setPicked] = useState<{ basis: string; enabled: Set<string> } | null>(null);
   const basis = `${f.category}|${f.plan_id}`; // a new type or plan starts again from the plan
-  const enabled = picked?.basis === basis ? picked.enabled : fromPlan;
+  const picks = picked?.basis === basis ? picked.enabled : fromPlan;
+  // A restaurant or café picks how orders reach its kitchen; that choice sets the KOT setting and the kitchen display module.
+  const type = categories.find((c) => c.key === f.category);
+  const kitchenType = hasKitchen(type?.modules);
+  const planMode = planKitchenMode(fromPlan.has('kds'));
+  const [kitchen, setKitchen] = useState<{ basis: string; mode: KitchenMode } | null>(null);
+  const kitchenMode = kitchen?.basis === basis ? kitchen.mode : planMode;
+  const kitchenChoice = kitchenType ? kitchenModeChoice(kitchenMode, type?.settings.kitchen_tickets ?? true) : null;
+  const enabled = kitchenChoice ? toggleModule(picks, 'kds', kitchenChoice.kds, ofType) : picks;
   const moduleChoices = Object.fromEntries(ofType.filter((m) => !m.is_core && enabled.has(m.key) !== fromPlan.has(m.key)).map((m) => [m.key, enabled.has(m.key)]));
+  const displayOff = ofType.find((m) => m.key === 'kds')?.globally_enabled === false;
 
   const create = useMutation({
     mutationFn: () => api.createOrganization({
-      name: f.name.trim(), slug: f.slug.trim(), category: f.category, legal_name: f.legal_name.trim() || undefined, billing_email: f.billing_email.trim() || undefined,
+      name: f.name.trim(), slug: f.slug.trim(), category: f.category, settings: kitchenChoice?.settings, legal_name: f.legal_name.trim() || undefined, billing_email: f.billing_email.trim() || undefined,
       country: f.country.trim().toUpperCase() || undefined, plan_id: f.plan_id, billing_term: f.billing_term, start: f.start,
       trial_days: f.start === 'trial' && f.trial_days ? Number(f.trial_days) : undefined, price_amount: f.price_amount || undefined,
       modules: Object.keys(moduleChoices).length ? moduleChoices : undefined,
@@ -232,7 +242,29 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
           </Field>
         </div>
 
-        <ModulePicker modules={ofType} enabled={enabled} fromPlan={fromPlan} planName={plan?.name}
+        {kitchenType && <>
+          <h3 style={{ margin: '8px 0 4px' }}>Kitchen orders (KOT)</h3>
+          <p className="muted" style={{ marginTop: 0 }}>
+            How orders reach the kitchen. {plan ? <strong>{plan.name}</strong> : 'The plan'} gives {kitchenModeLabel(planMode)}; you can change it later on the subscriber's page.
+          </p>
+          <ul className="module-pick" role="radiogroup" aria-label="Kitchen orders">
+            {KITCHEN_MODES.map((m) => (
+              <li key={m.value}>
+                <label>
+                  <input type="radio" name="c-kitchen" value={m.value} checked={kitchenMode === m.value} onChange={() => setKitchen({ basis, mode: m.value })} />
+                  <span>
+                    <strong>{m.label}</strong>
+                    {m.value === planMode && <> <Badge value="plan default" tone="info" /></>}
+                    {m.value === 'screen' && displayOff && <> <Badge value="kitchen display off platform-wide" tone="bad" /></>}
+                    <span className="muted" style={{ display: 'block' }}>{m.text}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>}
+
+        <ModulePicker modules={kitchenType ? ofType.filter((m) => m.key !== 'kds') : ofType} enabled={enabled} fromPlan={fromPlan} planName={plan?.name}
           typeName={categories.find((c) => c.key === f.category)?.name ?? label(f.category)}
           onToggle={(key, on) => setPicked({ basis, enabled: toggleModule(enabled, key, on, ofType) })} />
 

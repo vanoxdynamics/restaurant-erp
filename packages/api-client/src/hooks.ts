@@ -426,6 +426,16 @@ export function useCreateOrder() {
   });
 }
 
+/** Save the cart on the order without firing it (kitchen mode `none`: the order is billed as it is). */
+export function useSaveOrderItems() {
+  const invalidate = useInvalidateOrder();
+  return useMutation({
+    mutationFn: ({ orderId, version, cart }: { orderId: string; version: number; cart: CartLine[] }) =>
+      apiClient.saveOrderItems(orderId, version, cart),
+    onSettled: (_data, _error, vars) => invalidate(vars.orderId),
+  });
+}
+
 export function useSendToKitchen() {
   const invalidate = useInvalidateOrder();
   return useMutation({

@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Card, colors, spacing, typography, fontFace } from '@repo/shared-ui';
-import { useEntitlements, type BusinessSettings } from '@repo/api-client';
+import { useEntitlements, type BusinessSettings, type KitchenMode } from '@repo/api-client';
 import { StaffRole } from '@repo/shared-utils';
 import { BusinessProfileCard } from '../components/BusinessProfileCard';
 import { SettingsCard as ApparelSettingsCard } from './apparel/SettingsCard';
@@ -29,12 +29,22 @@ const FEATURES: { key: keyof BusinessSettings; title: string; text: string }[] =
   { key: 'tokens', title: 'Tokens', text: 'Give customers a token number for pickup' },
 ];
 
+/** How a restaurant's or café's orders reach its kitchen; Vanox sets this from the platform console. */
+const KITCHEN_CATEGORIES = ['restaurant', 'cafe'];
+const KITCHEN: Record<KitchenMode, { icon: 'printer' | 'monitor' | 'shopping-bag'; title: string; text: string }> = {
+  none: { icon: 'shopping-bag', title: 'POS only, no KOT', text: 'Orders are billed at the counter; nothing is sent to the kitchen' },
+  print: { icon: 'printer', title: 'Printed KOTs', text: 'Each order prints a kitchen ticket (KOT) at the counter' },
+  screen: { icon: 'monitor', title: 'Kitchen screen', text: 'Orders appear on the kitchen display; the kitchen marks them ready' },
+};
+
 /** The business's settings. Your own account (name, branch, signing out) is in Profile, behind the avatar. */
 export const SettingsScreen: React.FC = () => {
   const { currentUser } = useAuthStore();
   const business = useEntitlements().data;
   const canEdit = currentUser?.role === StaffRole.OWNER || currentUser?.role === StaffRole.MANAGER;
-  const enabled = business ? FEATURES.filter((f) => business.settings[f.key]) : [];
+  const kitchenType = !!business && KITCHEN_CATEGORIES.includes(business.category);
+  const kitchen = kitchenType ? KITCHEN[business.kitchen_mode] : null;
+  const enabled = business ? FEATURES.filter((f) => business.settings[f.key] && !(kitchenType && f.key === 'kitchen_tickets')) : [];
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -65,6 +75,15 @@ export const SettingsScreen: React.FC = () => {
           <Text style={styles.sectionTitle}>Your business</Text>
           <Text style={styles.sectionHelp}>{CATEGORY_NAMES[business.category] ?? business.category}</Text>
           <Card style={styles.card}>
+            {kitchen ? (
+              <View style={styles.feature} accessibilityLabel={`Kitchen orders: ${kitchen.title}`}>
+                <Icon name={kitchen.icon} size={16} color={colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Kitchen orders: {kitchen.title}</Text>
+                  <Text style={styles.sub}>{kitchen.text}</Text>
+                </View>
+              </View>
+            ) : null}
             {enabled.length > 0 ? (
               enabled.map((f) => (
                 <View key={f.key} style={styles.feature}>
@@ -75,7 +94,7 @@ export const SettingsScreen: React.FC = () => {
                   </View>
                 </View>
               ))
-            ) : (
+            ) : kitchen ? null : (
               <Text style={styles.sub}>No extra features are switched on.</Text>
             )}
             <Text style={[styles.sub, styles.note]}>These are set for your plan. Contact Vanox support to change them.</Text>

@@ -17,7 +17,7 @@ import { SignInScreen } from './screens/SignInScreen';
 import { FloorScreen } from './screens/FloorScreen';
 import { OrderScreen } from './screens/OrderScreen';
 import { BillScreen } from './screens/BillScreen';
-import { KitchenScreen } from './screens/KitchenScreen';
+import { KitchenHome } from './components/KitchenHome';
 import { CounterHomeScreen } from './screens/CounterHomeScreen';
 import { KotPrinterScreen } from './screens/KotPrinterScreen';
 import { DayEndScreen } from './screens/DayEndScreen';
@@ -63,7 +63,7 @@ function RestaurantMain(): React.JSX.Element {
   if (business.loaded && business.category !== 'restaurant') return <WrongApp expected="retail" />;
 
   // Kitchen staff only handle the kitchen's own queue; they never see the floor.
-  if (role === StaffRole.KITCHEN) return <KitchenScreen />;
+  if (role === StaffRole.KITCHEN) return <KitchenHome />;
 
   const home = () => setRoute(START);
   const openOrder = (orderId: string, title: string) => setRoute({ name: 'order', orderId, title });

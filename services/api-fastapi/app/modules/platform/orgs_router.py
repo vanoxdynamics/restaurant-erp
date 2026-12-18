@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.enums import BillingTerm, BusinessCategory, PlatformRole
 from app.core.idempotency import IdempotencyGuard
 from app.core.redis import get_redis
-from app.modules.platform import approvals_service, module_service, org_service
+from app.modules.platform import approvals_service, kitchen_service, module_service, org_service
 from app.modules.platform.deps import (
     PlatformPrincipal,
     assert_step_up,
@@ -41,6 +41,7 @@ from app.schemas.platform_orgs import (
     GlobalModuleRead,
     ImpersonateBody,
     ImpersonationToken,
+    KitchenModeBody,
     ModuleOverrideBody,
     OpenEndedBody,
     OrganizationCreate,
@@ -423,6 +424,20 @@ async def set_module(org_id: uuid.UUID, module_key: str, body: ModuleOverrideBod
                      redis_client: aioredis.Redis = Depends(get_redis)):
     """Force a module on or off for this subscriber, optionally until `expires_at`."""
     await module_service.set_module_override(db, redis_client, actor, org_id, module_key, body, request_meta(request))
+    return await org_service.organization_detail(db, org_id)
+
+
+@router.put("/organizations/{org_id}/kitchen-mode", response_model=OrganizationDetail)
+async def set_kitchen_mode(org_id: uuid.UUID, body: KitchenModeBody, request: Request,
+                           actor: PlatformPrincipal = Depends(money_roles), db: AsyncSession = Depends(get_db),
+                           redis_client: aioredis.Redis = Depends(get_redis)):
+    """
+    How a restaurant's or café's orders reach the kitchen: `none` (POS only, no KOTs), `print` (KOTs printed at the counter)
+    or `screen` (the kitchen display). Sets the `kitchen_tickets` setting and the `kds` module together; the business's devices
+    switch at once. 422 `no_kitchen_for_business_type` for shops; 409 `module_disabled_platform_wide` for `screen` while the
+    kitchen display is switched off for everyone. Choosing the current mode changes nothing.
+    """
+    await kitchen_service.set_kitchen_mode(db, redis_client, actor, org_id, body, request_meta(request))
     return await org_service.organization_detail(db, org_id)
 
 
