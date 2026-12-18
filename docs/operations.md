@@ -141,6 +141,8 @@ throw-away database. Re-run it after changes to `get_current_user`, `compute_ent
 
 ## 9. Deploying the platform console
 
+Step-by-step server setup (compose override, nginx, HTTPS, checks): [hosting-console.md](hosting-console.md).
+
 **The console and the API must be served from the same origin**, for example `https://console.example.com/` for the
 static files and `https://console.example.com/api/` forwarded to the API. The refresh token is an `HttpOnly`,
 `SameSite=Strict` cookie and the CSRF token is a cookie the page must be able to read; both only work when the page

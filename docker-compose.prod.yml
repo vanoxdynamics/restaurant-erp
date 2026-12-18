@@ -1,0 +1,58 @@
+# Production override. Use it on top of docker-compose.yml, never on its own:
+#
+#   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# What it changes from the dev file:
+#   - Postgres and Redis publish no ports; the API listens on 127.0.0.1 only (Docker bypasses ufw).
+#   - No source-code mounts, no --reload.
+#   - Every secret is required; compose stops with an error instead of falling back to a dev default.
+#   - A fixed network, so the gateway nginx connects through is always 172.30.0.1 (FORWARDED_ALLOW_IPS).
+#
+# Secrets live in .env.prod at the repo root (git-ignored, chmod 600). See docs/hosting-console.md.
+
+x-prod-env: &prod-env
+  ENVIRONMENT: production
+  DEBUG: "false"
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env.prod}
+  PIN_PEPPER: ${PIN_PEPPER:?set PIN_PEPPER in .env.prod}
+  PLATFORM_SECRET_KEY: ${PLATFORM_SECRET_KEY:?set PLATFORM_SECRET_KEY in .env.prod}
+  PLATFORM_ENCRYPTION_KEY: ${PLATFORM_ENCRYPTION_KEY:?set PLATFORM_ENCRYPTION_KEY in .env.prod}
+  PLATFORM_COOKIE_SECURE: "true"
+  PLATFORM_IP_ALLOWLIST: ${PLATFORM_IP_ALLOWLIST:?set PLATFORM_IP_ALLOWLIST in .env.prod}
+  PLATFORM_ALERT_WEBHOOK_URL: ${PLATFORM_ALERT_WEBHOOK_URL:-}
+  PLATFORM_ALERT_WEBHOOK_SECRET: ${PLATFORM_ALERT_WEBHOOK_SECRET:-}
+  PLATFORM_FOUR_EYES: ${PLATFORM_FOUR_EYES:-false}
+  DB_SET_ROLE: ${DB_SET_ROLE:-}
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      # Only takes effect when the data volume is first created.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+
+  redis:
+    ports: !reset []
+
+  api-fastapi:
+    ports: !override
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    environment:
+      <<: *prod-env
+      # nginx on the host reaches the container through this network's gateway.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.30.0.1}
+    volumes: !reset []
+    # Migrations run as a separate step (see docs/hosting-console.md), not on every start.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+
+  billing-worker:
+    environment:
+      <<: *prod-env
+    volumes: !reset []
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
