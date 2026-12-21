@@ -29,6 +29,15 @@
       "port": 8093
     },
     {
+      "name": "pos-counter-remote-api",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd apps\\pos-app && set CI=1&& set BROWSER=none&& set EXPO_PUBLIC_APP_VARIANT=counter&& set EXPO_PUBLIC_PINELABS_SIMULATOR=1&& set EXPO_PUBLIC_API_URL=https://erpapi.vanoxdynamics.com&& npx expo start --web --port 8093 --clear"
+      ],
+      "port": 8093
+    },
+    {
       "name": "pos-waiter",
       "runtimeExecutable": "cmd",
       "runtimeArgs": [
@@ -71,6 +80,15 @@
       "runtimeArgs": [
         "/c",
         "cd apps\\admin-app && set BROWSER=none&& set EXPO_PUBLIC_API_URL=http://localhost:8010&& npx expo start --web --port 8090"
+      ],
+      "port": 8090
+    },
+    {
+      "name": "admin-web-remote-api",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd apps\\admin-app && set CI=1&& set BROWSER=none&& set EXPO_PUBLIC_API_URL=https://erpapi.vanoxdynamics.com&& npx expo start --web --port 8090 --clear"
       ],
       "port": 8090
     },

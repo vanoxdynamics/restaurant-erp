@@ -15,7 +15,7 @@ const ACTIVE_TINT = '#00875a';
 // iOS 26 and later draw Apple's own Liquid Glass; elsewhere a blur plus a bright rim and sheen stand in for it.
 const NATIVE_GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable();
 
-export type AppStoreTabKey = 'Today' | 'Insights' | 'Menu' | 'Staff' | 'Approvals';
+export type AppStoreTabKey = 'Dashboard' | 'Tables' | 'Menu' | 'Staff' | 'Approvals';
 
 export interface AppStoreBottomBarProps {
   currentTab: string; // the active screen, e.g. 'LivePulse', 'Insights', 'StaffPINs', 'VoidApprovals'
@@ -28,14 +28,16 @@ export interface AppStoreBottomBarProps {
   showApprovals?: boolean;
   /** The kind of business, so the Menu tab reads Products in a dress shop. */
   category?: string | null;
+  /** Restaurants and cafés set up their floors and tables, so only they get the Tables tab. */
+  showTables?: boolean;
 }
 
 type Tab = { key: AppStoreTabKey; label: string; icon: IconName; matches: string[] };
 
-// Settings and Profile open from the top bar (gear and avatar); the floor from Today's tables card.
+// Settings and Profile open from the top bar (gear and avatar); the live floor from the dashboard's tables card.
 const TABS: Tab[] = [
-  { key: 'Today', label: 'Today', icon: 'sun', matches: ['LivePulse', 'FloorObserver'] },
-  { key: 'Insights', label: 'Insights', icon: 'bar-chart-2', matches: ['Insights'] },
+  { key: 'Dashboard', label: 'Dashboard', icon: 'home', matches: ['LivePulse', 'Insights', 'FloorObserver'] },
+  { key: 'Tables', label: 'Tables', icon: 'grid', matches: ['Tables'] },
   { key: 'Menu', label: 'Menu', icon: 'book-open', matches: ['MenuBuilder'] },
   { key: 'Staff', label: 'Staff', icon: 'users', matches: ['StaffPINs'] },
   { key: 'Approvals', label: 'Approvals', icon: 'check-circle', matches: ['VoidApprovals'] },
@@ -44,7 +46,8 @@ const TABS: Tab[] = [
 const labelOf = (tab: Tab, category?: string | null) =>
   tab.key === 'Menu' ? catalogLabel(category) : tab.key === 'Staff' ? staffLabel(category) : tab.label;
 
-const tabsFor = (showApprovals: boolean) => (showApprovals ? TABS : TABS.filter((t) => t.key !== 'Approvals'));
+const tabsFor = (showApprovals: boolean, showTables: boolean) =>
+  TABS.filter((t) => (t.key !== 'Approvals' || showApprovals) && (t.key !== 'Tables' || showTables));
 
 /** The glass the bar is made of, filling the capsule behind the tabs. */
 const GlassSurface: React.FC = () => {
@@ -82,8 +85,9 @@ export const AppStoreBottomBar: React.FC<AppStoreBottomBarProps> = ({
   pendingApprovalsCount = 0,
   showApprovals = true,
   category,
+  showTables = false,
 }) => {
-  const tabs = tabsFor(showApprovals);
+  const tabs = tabsFor(showApprovals, showTables);
   const activeIndex = tabs.findIndex((t) => t.matches.includes(currentTab));
 
   const barRef = useRef<React.ComponentRef<typeof View>>(null);

@@ -15,7 +15,16 @@ from app.core.events import commit, queue_event
 from app.core.lookups import get_or_404
 from app.models.floor import Branch, DiningTable, Floor
 from app.models.orders import Order
-from app.schemas.floor import BranchCreate, BranchUpdate, DiningTableCreate, FloorCreate, TableMergeRequest, TableTransferRequest
+from app.schemas.floor import (
+    BranchCreate,
+    BranchUpdate,
+    DiningTableCreate,
+    DiningTableUpdate,
+    FloorCreate,
+    FloorUpdate,
+    TableMergeRequest,
+    TableTransferRequest,
+)
 
 
 async def list_branches(db: AsyncSession, user: CurrentUser) -> Sequence[Branch]:
@@ -68,16 +77,110 @@ async def create_floor(db: AsyncSession, user: CurrentUser, branch_id: uuid.UUID
 
 async def create_table(db: AsyncSession, user: CurrentUser, floor_id: uuid.UUID, payload: DiningTableCreate) -> DiningTable:
     floor = await get_or_404(db, Floor, floor_id)
+    if not floor.is_active:
+        raise NotFound("Floor not found")
     require_branch_access(user, floor.branch_id)
-    table = DiningTable(floor_id=floor.id, status=TableStatus.VACANT.value, **payload.model_dump())
-    db.add(table)
+    existing = await db.scalar(select(DiningTable).where(
+        DiningTable.floor_id == floor.id, DiningTable.table_number == payload.table_number).with_for_update())
+    if existing is not None:
+        if existing.is_active:
+            raise Conflict("Table number already exists on this floor", code="table_number_taken")
+        # A table removed earlier keeps its number (old bills point at it): adding that number again brings it back.
+        existing.is_active, existing.capacity = True, payload.capacity
+        existing.status, existing.merged_into_table_id = TableStatus.VACANT.value, None
+        table = existing
+    else:
+        table = DiningTable(floor_id=floor.id, status=TableStatus.VACANT.value, **payload.model_dump())
+        db.add(table)
     try:
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
         raise Conflict("Table number already exists on this floor", code="table_number_taken") from exc
+    queue_event(db, floor.branch_id, Topic.TABLES, "table.created", table.id, {"floor_id": str(floor.id)})
     await commit(db)
     return table
+
+
+async def _floor_for_edit(db: AsyncSession, user: CurrentUser, floor_id: uuid.UUID) -> Floor:
+    floor = await get_or_404(db, Floor, floor_id, for_update=True)
+    if not floor.is_active:
+        raise NotFound("Floor not found")
+    require_branch_access(user, floor.branch_id)
+    return floor
+
+
+async def _load_floor(db: AsyncSession, floor_id: uuid.UUID) -> Floor:
+    floor = await db.scalar(
+        select(Floor).where(Floor.id == floor_id)
+        .options(selectinload(Floor.tables), with_loader_criteria(DiningTable, DiningTable.is_active.is_(True)))
+        .execution_options(populate_existing=True)
+    )
+    assert floor is not None
+    floor.tables.sort(key=_table_sort_key)
+    return floor
+
+
+async def update_floor(db: AsyncSession, user: CurrentUser, floor_id: uuid.UUID, payload: FloorUpdate) -> Floor:
+    floor = await _floor_for_edit(db, user, floor_id)
+    for key, value in payload.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(floor, key, value)
+    queue_event(db, floor.branch_id, Topic.TABLES, "floor.updated", floor.id)
+    await commit(db)
+    return await _load_floor(db, floor_id)
+
+
+async def _check_table_free(db: AsyncSession, table: DiningTable) -> None:
+    """A table can be removed only while nobody is sitting at it."""
+    label = f"Table {table.table_number}"
+    if table.status != TableStatus.VACANT.value or table.merged_into_table_id is not None:
+        raise Conflict(f"{label} is in use. Close or move its order first", code="table_in_use")
+    if await db.scalar(select(DiningTable.id).where(DiningTable.merged_into_table_id == table.id, DiningTable.is_active.is_(True)).limit(1)):
+        raise Conflict(f"{label} has tables merged into it. Unmerge them first", code="table_in_use")
+    if await _active_order_for_table(db, table.id) is not None:
+        raise Conflict(f"{label} has an open order. Close or move it first", code="table_in_use")
+
+
+async def delete_floor(db: AsyncSession, user: CurrentUser, floor_id: uuid.UUID) -> None:
+    """Remove a floor and its tables. Refused while any of them is in use; past bills keep pointing at them."""
+    floor = await _floor_for_edit(db, user, floor_id)
+    tables = (await db.scalars(
+        select(DiningTable).where(DiningTable.floor_id == floor.id, DiningTable.is_active.is_(True))
+        .order_by(DiningTable.id).with_for_update()
+    )).all()
+    for table in tables:
+        await _check_table_free(db, table)
+    for table in tables:
+        table.is_active = False
+    floor.is_active = False
+    queue_event(db, floor.branch_id, Topic.TABLES, "floor.deleted", floor.id)
+    await commit(db)
+
+
+async def update_table(db: AsyncSession, user: CurrentUser, table_id: uuid.UUID, payload: DiningTableUpdate) -> DiningTable:
+    tables, branch_id = await _lock_tables(db, user, [table_id])
+    table = tables[table_id]
+    for key, value in payload.model_dump(exclude_unset=True, exclude_none=True).items():
+        setattr(table, key, value)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise Conflict("That table number is already used on this floor (perhaps by a removed table)",
+                       code="table_number_taken") from exc
+    queue_event(db, branch_id, Topic.TABLES, "table.updated", table.id)
+    await commit(db)
+    return table
+
+
+async def delete_table(db: AsyncSession, user: CurrentUser, table_id: uuid.UUID) -> None:
+    """Remove a table from the floor plan. Refused while it is in use; past bills keep pointing at it."""
+    tables, branch_id = await _lock_tables(db, user, [table_id])
+    table = tables[table_id]
+    await _check_table_free(db, table)
+    table.is_active = False
+    queue_event(db, branch_id, Topic.TABLES, "table.deleted", table.id)
+    await commit(db)
 
 
 def _table_sort_key(table: DiningTable) -> tuple:

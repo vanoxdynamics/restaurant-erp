@@ -20,6 +20,12 @@ class DiningTableCreate(DiningTableBase):
     pass
 
 
+class DiningTableUpdate(BaseModel):
+    """Rename a table or change its seats. Leave a field out to keep it."""
+    table_number: Optional[TableNumber] = None
+    capacity: Optional[int] = Field(default=None, ge=1, le=50)
+
+
 class DiningTableRead(DiningTableBase):
     id: uuid.UUID
     floor_id: uuid.UUID
@@ -61,6 +67,12 @@ class FloorBase(BaseModel):
 
 class FloorCreate(FloorBase):
     pass
+
+
+class FloorUpdate(BaseModel):
+    """Rename a floor or move it in the list. Leave a field out to keep it."""
+    name: Optional[Name100] = None
+    sort_order: Optional[int] = None
 
 
 class FloorRead(FloorBase):

@@ -181,6 +181,25 @@ interface Page<T> {
 // Adapters
 // ---------------------------------------------------------------------------
 
+function adaptFloorPlan(floor: Raw): Floor {
+  return {
+    id: floor.id,
+    branch_id: floor.branch_id,
+    name: floor.name,
+    section: floor.name,
+    sort_order: floor.sort_order ?? 0,
+    tables: (floor.tables ?? []).map((t: Raw): DiningTable => ({
+      id: t.id,
+      floor_id: t.floor_id,
+      table_number: t.table_number,
+      capacity: t.capacity,
+      status: TABLE_STATUS[t.status] ?? TableStatus.AVAILABLE,
+      section: floor.name,
+      merged_into_table_id: t.merged_into_table_id ?? undefined,
+    })),
+  };
+}
+
 function adaptStaff(raw: Raw): StaffUser {
   return {
     id: raw.id,
@@ -979,6 +998,42 @@ export class RestaurantApiClient {
         };
       }),
     }));
+  }
+
+  // ---- Floor plan setup (owners and managers) -------------------------------------
+
+  /** Floors and tables as set up, without the live order details the floor view adds. */
+  async getFloorPlan(branchId: string): Promise<Floor[]> {
+    const floors = await this.request<Raw[]>('GET', `/floor/branches/${branchId}/floors`);
+    return floors.map(adaptFloorPlan);
+  }
+
+  async createFloor(branchId: string, name: string, sortOrder = 0): Promise<Floor> {
+    return adaptFloorPlan(await this.request<Raw>('POST', `/floor/branches/${branchId}/floors`, { body: { name: name.trim(), sort_order: sortOrder } }));
+  }
+
+  async updateFloor(floorId: string, changes: { name?: string; sort_order?: number }): Promise<Floor> {
+    const body = { ...changes, name: changes.name?.trim() };
+    return adaptFloorPlan(await this.request<Raw>('PATCH', `/floor/floors/${floorId}`, { body }));
+  }
+
+  /** Removes a floor and its tables; refused (409 table_in_use) while any table has guests. */
+  async deleteFloor(floorId: string): Promise<void> {
+    await this.request<void>('DELETE', `/floor/floors/${floorId}`);
+  }
+
+  /** Adds a table. A number removed earlier from the same floor brings that table back. */
+  async createTable(floorId: string, tableNumber: string, capacity: number): Promise<void> {
+    await this.request<Raw>('POST', `/floor/floors/${floorId}/tables`, { body: { table_number: tableNumber.trim(), capacity } });
+  }
+
+  async updateTable(tableId: string, changes: { table_number?: string; capacity?: number }): Promise<void> {
+    await this.request<Raw>('PATCH', `/floor/tables/${tableId}`, { body: { ...changes, table_number: changes.table_number?.trim() } });
+  }
+
+  /** Removes a table; refused (409 table_in_use) while it has guests or an open order. */
+  async deleteTable(tableId: string): Promise<void> {
+    await this.request<void>('DELETE', `/floor/tables/${tableId}`);
   }
 
   // ---- Catalog --------------------------------------------------------------------

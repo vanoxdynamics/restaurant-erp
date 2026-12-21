@@ -14,7 +14,9 @@ from app.schemas.floor import (
     BranchUpdate,
     DiningTableCreate,
     DiningTableRead,
+    DiningTableUpdate,
     FloorCreate,
+    FloorUpdate,
     FloorRead,
     TableMergeRequest,
     TableTransferRequest,
@@ -92,6 +94,48 @@ async def create_table(
 ):
     """Add a dining table to a floor."""
     return await service.create_table(db, user, floor_id, payload)
+
+
+@router.patch("/floors/{floor_id}", response_model=FloorRead, dependencies=[tables_only])
+async def update_floor(
+    floor_id: uuid.UUID,
+    payload: FloorUpdate,
+    user: CurrentUser = Depends(managers),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rename a floor or change its place in the list."""
+    return await service.update_floor(db, user, floor_id, payload)
+
+
+@router.delete("/floors/{floor_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[tables_only])
+async def delete_floor(
+    floor_id: uuid.UUID,
+    user: CurrentUser = Depends(managers),
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove a floor and its tables (409 while any table is in use)."""
+    await service.delete_floor(db, user, floor_id)
+
+
+@router.patch("/tables/{table_id}", response_model=DiningTableRead, dependencies=[tables_only])
+async def update_table(
+    table_id: uuid.UUID,
+    payload: DiningTableUpdate,
+    user: CurrentUser = Depends(managers),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rename a table or change its seats."""
+    return await service.update_table(db, user, table_id, payload)
+
+
+@router.delete("/tables/{table_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[tables_only])
+async def delete_table(
+    table_id: uuid.UUID,
+    user: CurrentUser = Depends(managers),
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove a table (409 while it is in use). Adding its number again brings it back."""
+    await service.delete_table(db, user, table_id)
 
 
 @router.post("/tables/transfer", response_model=DiningTableRead, dependencies=[tables_only])

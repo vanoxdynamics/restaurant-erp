@@ -167,3 +167,52 @@ async def test_item_update_refuses_null_for_required_fields(client, db, manager)
     # Clearing an optional field is still allowed.
     r = await client.patch(f"{API}/catalog/items/{item.id}", json={"description": None}, headers=auth_headers(manager))
     assert r.status_code == 200, r.text
+
+
+async def test_edit_and_remove_floors_and_tables(client, db, manager, waiter, branch):
+    h = auth_headers(manager)
+    floor = (await client.post(f"{API}/floor/branches/{branch.id}/floors", json={"name": "Ground"}, headers=h)).json()
+    t1 = (await client.post(f"{API}/floor/floors/{floor['id']}/tables", json={"table_number": "T1"}, headers=h)).json()
+    t2 = (await client.post(f"{API}/floor/floors/{floor['id']}/tables", json={"table_number": "T2", "capacity": 2}, headers=h)).json()
+
+    # Waiters may not change the floor plan.
+    assert (await client.patch(f"{API}/floor/tables/{t1['id']}", json={"capacity": 6}, headers=auth_headers(waiter))).status_code == 403
+    assert (await client.delete(f"{API}/floor/floors/{floor['id']}", headers=auth_headers(waiter))).status_code == 403
+
+    r = await client.patch(f"{API}/floor/floors/{floor['id']}", json={"name": "Ground floor", "sort_order": 2}, headers=h)
+    assert r.status_code == 200 and r.json()["name"] == "Ground floor" and len(r.json()["tables"]) == 2
+    r = await client.patch(f"{API}/floor/tables/{t1['id']}", json={"table_number": "A1", "capacity": 6}, headers=h)
+    assert r.status_code == 200 and (r.json()["table_number"], r.json()["capacity"]) == ("A1", 6)
+    assert (await client.patch(f"{API}/floor/tables/{t1['id']}", json={"table_number": "T2"}, headers=h)).status_code == 409
+
+    # Removing hides the table; adding its number again brings the same table back.
+    assert (await client.delete(f"{API}/floor/tables/{t2['id']}", headers=h)).status_code == 204
+    floors = (await client.get(f"{API}/floor/branches/{branch.id}/floors", headers=h)).json()
+    assert [t["table_number"] for t in floors[0]["tables"]] == ["A1"]
+    back = await client.post(f"{API}/floor/floors/{floor['id']}/tables", json={"table_number": "T2", "capacity": 3}, headers=h)
+    assert back.status_code == 201 and back.json()["id"] == t2["id"] and back.json()["capacity"] == 3
+    assert (await client.delete(f"{API}/floor/tables/{uuid.uuid4()}", headers=h)).status_code == 404
+
+    # A removed floor takes its tables with it.
+    assert (await client.delete(f"{API}/floor/floors/{floor['id']}", headers=h)).status_code == 204
+    assert (await client.get(f"{API}/floor/branches/{branch.id}/floors", headers=h)).json() == []
+    assert (await client.post(f"{API}/floor/floors/{floor['id']}/tables", json={"table_number": "Z9"}, headers=h)).status_code == 404
+
+
+async def test_table_in_use_cannot_be_removed(client, db, manager, waiter, floor, table):
+    await create_order(client, waiter, table)
+    h = auth_headers(manager)
+    r = await client.delete(f"{API}/floor/tables/{table.id}", headers=h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "table_in_use"
+    r = await client.delete(f"{API}/floor/floors/{floor.id}", headers=h)
+    assert r.status_code == 409
+    # Renaming a table in use is fine.
+    assert (await client.patch(f"{API}/floor/tables/{table.id}", json={"capacity": 8}, headers=h)).status_code == 200
+
+
+async def test_other_branch_floor_plan_is_off_limits(client, db, manager, other_branch):
+    other_floor = await factories.make_floor(db, other_branch)
+    other_table = await factories.make_table(db, other_floor, number="X1")
+    h = auth_headers(manager)
+    assert (await client.patch(f"{API}/floor/floors/{other_floor.id}", json={"name": "Mine"}, headers=h)).status_code in (403, 404)
+    assert (await client.delete(f"{API}/floor/tables/{other_table.id}", headers=h)).status_code in (403, 404)

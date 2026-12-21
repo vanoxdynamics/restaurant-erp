@@ -113,6 +113,44 @@ export function useFloorLayout(branchId: string) {
   });
 }
 
+/** Floors and tables as set up, for the admin app's Tables screen. */
+export function useFloorPlan(branchId: string | null | undefined) {
+  return useQuery<Floor[]>({
+    queryKey: ['floorPlan', branchId],
+    queryFn: () => apiClient.getFloorPlan(branchId as string),
+    enabled: !!branchId,
+  });
+}
+
+export type FloorPlanChange =
+  | { kind: 'addFloor'; branchId: string; name: string; sortOrder?: number }
+  | { kind: 'renameFloor'; floorId: string; name: string }
+  | { kind: 'deleteFloor'; floorId: string }
+  | { kind: 'addTable'; floorId: string; tableNumber: string; capacity: number }
+  | { kind: 'editTable'; tableId: string; tableNumber?: string; capacity?: number }
+  | { kind: 'deleteTable'; tableId: string };
+
+/** One mutation for every floor plan change; the plan and the live floor view reload after it. */
+export function useChangeFloorPlan() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (c: FloorPlanChange): Promise<void> => {
+      switch (c.kind) {
+        case 'addFloor': await apiClient.createFloor(c.branchId, c.name, c.sortOrder); return;
+        case 'renameFloor': await apiClient.updateFloor(c.floorId, { name: c.name }); return;
+        case 'deleteFloor': await apiClient.deleteFloor(c.floorId); return;
+        case 'addTable': await apiClient.createTable(c.floorId, c.tableNumber, c.capacity); return;
+        case 'editTable': await apiClient.updateTable(c.tableId, { table_number: c.tableNumber, capacity: c.capacity }); return;
+        case 'deleteTable': await apiClient.deleteTable(c.tableId); return;
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['floorPlan'] });
+      void queryClient.invalidateQueries({ queryKey: ['floorLayout'] });
+    },
+  });
+}
+
 // ---- Catalog -------------------------------------------------------------------------
 
 export function useCatalog() {

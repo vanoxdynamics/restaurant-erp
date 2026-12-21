@@ -28,6 +28,7 @@ import { StaffPINsScreen } from './screens/StaffPINs';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { InsightsHub, InsightsView } from './screens/InsightsHub';
+import { TablesScreen } from './screens/TablesScreen';
 import { AppStoreBottomBar, AppStoreTabKey } from './components/AppStoreBottomBar';
 import { useAuthStore } from './stores/authStore';
 import { ChangePasswordScreen } from './screens/ChangePasswordScreen';
@@ -48,6 +49,7 @@ type TabType =
   | 'LivePulse'
   | 'Insights'
   | 'FloorObserver'
+  | 'Tables'
   | 'MenuBuilder'
   | 'VoidApprovals'
   | 'StaffPINs'
@@ -57,11 +59,15 @@ type TabType =
 export function AdminAppMain(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<TabType>('LivePulse');
   const [insightsView, setInsightsView] = useState<InsightsView>('reports');
+  // The Dashboard tab reopens whichever half was open last: today's live numbers or the insights.
+  const [dashboardView, setDashboardView] = useState<'LivePulse' | 'Insights'>('LivePulse');
   const { currentUser, activeBranchId, activeBranchName, branches } = useAuthStore();
 
   // Cancel requests only exist with the kitchen display; without it a KOT is cancelled at the till with a manager's PIN.
   const entitlements = useEntitlements();
   const hasKitchenScreen = !!entitlements.data?.modules.includes('kds');
+  // Restaurants and cafés seat guests at tables (the API allows floors and tables for both).
+  const hasTables = ['restaurant', 'cafe'].includes(entitlements.data?.category ?? '');
   const { data: pendingRequests = [] } = useVoidApprovals(activeBranchId, 'pending', hasKitchenScreen);
   const pendingCount = pendingRequests.length;
   const [branchPickerOpen, setBranchPickerOpen] = useState(false);
@@ -74,8 +80,8 @@ export function AdminAppMain(): React.JSX.Element {
 
   const handleBottomTabSelect = (key: AppStoreTabKey) => {
     const target: Record<AppStoreTabKey, TabType> = {
-      Today: 'LivePulse',
-      Insights: 'Insights',
+      Dashboard: dashboardView,
+      Tables: 'Tables',
       Menu: 'MenuBuilder',
       Staff: 'StaffPINs',
       Approvals: 'VoidApprovals',
@@ -86,10 +92,15 @@ export function AdminAppMain(): React.JSX.Element {
   const handleNavigateFromScreen = (tab: string) => {
     if (tab === 'ZReports') {
       setInsightsView('reports');
-      setActiveTab('Insights');
+      showDashboard('Insights');
     } else {
       setActiveTab(tab as TabType);
     }
+  };
+
+  const showDashboard = (view: 'LivePulse' | 'Insights') => {
+    setDashboardView(view);
+    setActiveTab(view);
   };
 
   const renderActiveScreen = () => {
@@ -103,6 +114,8 @@ export function AdminAppMain(): React.JSX.Element {
         return <InsightsHub view={insightsView} onChangeView={setInsightsView} />;
       case 'FloorObserver':
         return <FloorObserverScreen />;
+      case 'Tables':
+        return hasTables ? <TablesScreen /> : <LivePulseScreen onNavigateToTab={handleNavigateFromScreen} hasKitchenScreen={hasKitchenScreen} />;
       case 'MenuBuilder':
         return <CatalogHub />;
       case 'VoidApprovals':
@@ -162,6 +175,23 @@ export function AdminAppMain(): React.JSX.Element {
       </View>
 
       {/* Main Screen Body */}
+      {activeTab === 'LivePulse' || activeTab === 'Insights' ? (
+        <View style={styles.dashSwitchWrap}>
+          <View style={styles.dashSwitch} accessibilityRole="tablist">
+            {([['LivePulse', 'Today'], ['Insights', 'Insights']] as const).map(([key, text]) => (
+              <Pressable
+                key={key}
+                onPress={() => showDashboard(key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeTab === key }}
+                style={[styles.dashSegment, activeTab === key ? styles.dashSegmentActive : null]}
+              >
+                <Text style={[styles.dashSegmentText, activeTab === key ? styles.dashSegmentTextActive : null]}>{text}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
       <View style={styles.screenContainer}>{renderActiveScreen()}</View>
 
       {/* iOS App Store Styled Bottom Bar */}
@@ -171,6 +201,7 @@ export function AdminAppMain(): React.JSX.Element {
         pendingApprovalsCount={pendingCount}
         showApprovals={hasKitchenScreen}
         category={entitlements.data?.category}
+        showTables={hasTables}
       />
 
       <BranchPicker visible={branchPickerOpen} onClose={() => setBranchPickerOpen(false)} />
@@ -297,4 +328,10 @@ const styles = StyleSheet.create({
   screenContainer: {
     flex: 1,
   },
+  dashSwitchWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs },
+  dashSwitch: { flexDirection: 'row', backgroundColor: colors.surfaceLight, borderRadius: radii.md, padding: 3 },
+  dashSegment: { flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm },
+  dashSegmentActive: { backgroundColor: colors.surface },
+  dashSegmentText: { fontSize: 13, ...fontFace.medium, color: colors.textSecondary },
+  dashSegmentTextActive: { color: colors.text, ...fontFace.semibold },
 });
