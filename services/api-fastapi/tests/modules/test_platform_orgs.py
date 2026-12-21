@@ -114,6 +114,7 @@ async def test_create_subscriber_end_to_end(client, db, ops, pro):
     assert org["status"] == "trial" and org["billing_email"] == "billing@acme.example"
     assert org["subscription"]["status"] == "trialing" and org["subscription"]["billing_term"] == "monthly"
     assert org["subscription"]["trial_ends_at"] and org["branches"] == 1 and org["active_staff"] == 1
+    assert [(o["username"], o["is_active"]) for o in org["owners"]] == [(org_body(pro)["owner"]["username"], True)]
     assert {m["key"] for m in org["modules"] if m["enabled"]} == {"pos", "analytics"}
 
     # The owner we created can sign in and sees their entitlements.
@@ -748,3 +749,12 @@ async def test_dress_shop_add_ons_are_enforced(client, ops, basic):
     tenant = await tenant_login(client, body)
     assert (await client.get(f"{API}/apparel/returns", headers=tenant)).json()["error"]["code"] == "module_disabled"
     assert (await client.get(f"{API}/apparel/categories", headers=tenant)).status_code == 200  # the counter is core
+
+
+async def test_owner_username_follows_the_staff_login_rule(client, ops, pro):
+    """An owner username the admin app could not sign in with is refused at creation."""
+    for bad in ("cafe-owner", "me@acme.example", "cafe owner"):
+        body = org_body(pro, slug="rule-check")
+        body["owner"]["username"] = bad
+        r = await client.post(f"{P}/organizations", json=body, headers={**ops, **idem(f"bad-{bad}")})
+        assert r.status_code == 422, (bad, r.text)

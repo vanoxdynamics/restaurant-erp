@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_va
 from app.core.enums import BillingTerm, BusinessCategory
 from app.core.modules import ModuleKey
 from app.schemas.common import Pin, Reason
+from app.schemas.staff import Username
 
 Slug = Annotated[str, Field(min_length=3, max_length=60)]
 Price = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
@@ -64,7 +65,8 @@ class PlanRead(BaseModel):
 
 class OwnerSeed(BaseModel):
     """The first owner account and branch created with the subscriber. Hand the credentials over securely."""
-    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-z0-9._-]+$")
+    # The owner signs in to the admin app with this: the same rule as every staff username (a-z, 0-9, dot, underscore).
+    username: Username
     full_name: str = Field(min_length=2, max_length=100)
     password: SecretStr = Field(min_length=10, max_length=128)
     pin: Pin
@@ -209,6 +211,14 @@ class AccessWhenEnabled(BaseModel):
     block_reason: Optional[str] = None
 
 
+class OwnerLogin(BaseModel):
+    """An owner account: the username they sign in to the admin app with."""
+    staff_id: uuid.UUID
+    username: str
+    full_name: str
+    is_active: bool
+
+
 class OrganizationDetail(BaseModel):
     id: uuid.UUID
     name: str
@@ -239,6 +249,7 @@ class OrganizationDetail(BaseModel):
     modules: List[ModuleState]
     branches: int
     active_staff: int
+    owners: List[OwnerLogin] = []  # who signs in to the admin app as owner
     recent_events: List[Dict[str, Any]]
 
 

@@ -10,6 +10,7 @@ import { InvoiceTable } from './invoices';
 import { hasKitchen, KITCHEN_MODES, kitchenModeLabel, kitchenSwitchNote } from '../kitchen';
 import { Icon } from '../icons';
 import { Badge, CopyButton, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Segmented, Switch, useToast } from '../ui';
+import { usernameProblem } from '../username';
 
 type Dialog = null | AccessDialog | 'cancel' | 'activate' | 'change' | 'impersonate' | 'ownerPassword' | 'profile' | 'business'
   | { module: ModuleState; enable: boolean } | { kitchen: KitchenMode };
@@ -58,6 +59,16 @@ export function SubscriberDetailPage() {
                   {Object.keys(org.settings_overrides).length > 0 && ' (customised)'}
                 </>}
               </div>
+            </dd>
+            <dt>Owner login</dt>
+            <dd>
+              {org.owners?.length ? org.owners.map((o) => (
+                <div key={o.staff_id}>
+                  <code>{o.username}</code> <span className="muted">{o.full_name}{o.is_active ? '' : ' (inactive)'}</span>
+                  {usernameProblem(o.username) && <div className="field-error">Can't sign in to the admin app with this username. Ask engineering to rename it.</div>}
+                </div>
+              )) : '—'}
+              <div className="muted">Signs in to the admin app with this username, not an email.</div>
             </dd>
             <dt>Legal name</dt><dd>{org.legal_name ?? '—'}</dd>
             <dt>Billing email</dt><dd>{org.billing_email ?? '—'}</dd>

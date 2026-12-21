@@ -115,7 +115,16 @@ export interface OrgDetail {
   modules: ModuleState[];
   branches: number;
   active_staff: number;
+  /** Owner accounts: the username is what they type to sign in to the admin app. */
+  owners?: OwnerLogin[];
   recent_events: OrgEvent[];
+}
+
+export interface OwnerLogin {
+  staff_id: string;
+  username: string;
+  full_name: string;
+  is_active: boolean;
 }
 
 export interface OrgSummary {

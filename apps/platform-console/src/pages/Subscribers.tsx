@@ -7,6 +7,8 @@ import { useCan } from '../auth';
 import { date, label, money, relativeDays } from '../format';
 import { hasKitchen, KITCHEN_MODES, kitchenModeChoice, kitchenModeLabel, planKitchenMode } from '../kitchen';
 import { modulesFor, toggleModule } from '../modules';
+import { generatePassphrase } from '../passphrase';
+import { USERNAME_RULE, usernameProblem } from '../username';
 import { Badge, ErrorBox, Field, Loading, Modal, PageHead, Pager, Segmented, useDebounced, useToast } from '../ui';
 
 const PAGE = 25;
@@ -154,11 +156,14 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
   const [f, setF] = useState({
     name: '', slug: '', legal_name: '', billing_email: '', country: 'IN', plan_id: plans[0]?.id ?? '', category: 'restaurant',
     billing_term: 'monthly' as BillingTerm, start: 'trial' as 'trial' | 'active', trial_days: '', price_amount: '',
-    username: '', full_name: '', password: '', pin: '', branch_code: '', branch_name: 'Main Branch',
+    username: '', full_name: '', password: generatePassphrase(), pin: '', branch_code: '', branch_name: 'Main Branch',
   });
   // On by default: the password you type is temporary and the owner chooses their own at first sign-in.
   const [requireChange, setRequireChange] = useState(true);
   const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }));
+  const userProblem = usernameProblem(f.username);
+  const [showPassword, setShowPassword] = useState(false);
+  const copyPassword = () => navigator.clipboard.writeText(f.password).then(() => toast('Password copied'), () => toast('Could not copy: select it and copy instead'));
   const plan = plans.find((p) => p.id === f.plan_id);
   const listPrice = f.billing_term === 'monthly' ? plan?.price_monthly : plan?.price_yearly;
   // The modules this business type can have; add-ons start as the plan has them and may be switched here.
@@ -198,7 +203,7 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
 
   return (
     <Modal title="New subscriber" lead="Creates the business, its first branch and the owner login. Share the owner's credentials over a secure channel." onClose={onClose} wide>
-      <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (userProblem) { document.getElementById('c-ouser')?.focus(); return; } create.mutate(); }}>
         <ErrorBox error={create.error} />
         <h3 style={{ margin: '4px 0 10px' }}>Business</h3>
         <div className="row">
@@ -275,10 +280,23 @@ function CreateSubscriber({ plans, categories, modules, onClose }: {
         </div>
         <div className="row">
           <Field label="Owner's full name" htmlFor="c-oname"><input id="c-oname" className="input" required minLength={2} value={f.full_name} onChange={(e) => set('full_name', e.target.value)} /></Field>
-          <Field label="Owner username" hint="Lowercase letters, digits, . _ -" htmlFor="c-ouser"><input id="c-ouser" className="input" required minLength={3} pattern="[a-z0-9._\-]+" value={f.username} onChange={(e) => set('username', e.target.value)} autoComplete="off" /></Field>
+          <Field label="Owner username" hint={`The owner signs in to the admin app with this, not an email. ${USERNAME_RULE}`} htmlFor="c-ouser">
+            <input id="c-ouser" className="input" required minLength={3} maxLength={50} pattern="[a-z0-9._]+" title={USERNAME_RULE}
+              aria-invalid={userProblem ? true : undefined} aria-describedby={userProblem ? 'c-ouser-err' : undefined}
+              value={f.username} onChange={(e) => set('username', e.target.value.toLowerCase())} autoComplete="off" spellCheck={false} placeholder="cafe.owner" />
+            {userProblem && <span id="c-ouser-err" className="field-error" role="alert">{userProblem}</span>}
+          </Field>
         </div>
         <div className="row">
-          <Field label="Initial password" hint="At least 10 characters" htmlFor="c-opass"><input id="c-opass" className="input" type="password" required minLength={10} value={f.password} onChange={(e) => set('password', e.target.value)} autoComplete="new-password" /></Field>
+          <Field label="Initial password" hint="Generated for you: easy to read out, hard to guess. Note it before you create; you can edit it (at least 10 characters)." htmlFor="c-opass">
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input id="c-opass" className="input" style={{ flex: 1, minWidth: 0 }} type={showPassword ? 'text' : 'password'} required minLength={10} maxLength={128}
+                value={f.password} onChange={(e) => set('password', e.target.value)} autoComplete="new-password" spellCheck={false} />
+              <button type="button" className="btn small" aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Hide' : 'Show'}</button>
+              <button type="button" className="btn small" onClick={() => set('password', generatePassphrase())} title="Generate another">New</button>
+              <button type="button" className="btn small" onClick={copyPassword}>Copy</button>
+            </div>
+          </Field>
           <Field label="Quick-login PIN" hint="4–6 digits" htmlFor="c-opin"><input id="c-opin" className="input" inputMode="numeric" required pattern="\d{4,6}" value={f.pin} onChange={(e) => set('pin', e.target.value)} autoComplete="off" /></Field>
         </div>
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '4px 0 12px' }}>

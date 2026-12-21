@@ -213,6 +213,8 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; color
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .field > label, .field > .label { font-weight: 560; font-size: 13px; color: var(--text-2); }
 .field .hint { color: var(--muted); font-size: 12.5px; }
+.field-error { color: var(--bad); font-size: 12.5px; font-weight: 520; }
+.field .input[aria-invalid] { border-color: var(--bad); }
 .input, select, textarea {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm); padding: 8px 11px; width: 100%; line-height: 20px; box-shadow: var(--shadow-xs);

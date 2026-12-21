@@ -315,6 +315,10 @@ async def organization_detail(db: AsyncSession, org_id: uuid.UUID) -> Dict[str, 
         "branches": await db.scalar(select(func.count()).select_from(Branch).where(Branch.organization_id == org_id)) or 0,
         "active_staff": await db.scalar(select(func.count()).select_from(StaffUser).where(
             StaffUser.organization_id == org_id, StaffUser.is_active.is_(True))) or 0,
+        "owners": [{"staff_id": o.id, "username": o.username, "full_name": o.full_name, "is_active": o.is_active}
+                   for o in (await db.scalars(select(StaffUser).where(
+                       StaffUser.organization_id == org_id, StaffUser.role == Role.OWNER.value)
+                       .order_by(StaffUser.created_at))).all()],
         "recent_events": [{"type": e.event_type, "at": e.created_at.isoformat(), "by": str(e.actor_admin_id) if e.actor_admin_id else None,
                            "data": e.data} for e in events],
     }
