@@ -963,3 +963,49 @@ export interface OfflineLease {
   /** The server's clock when the lease was given, to notice a device clock that has moved. */
   server_time: string;
 }
+
+export type CardMachineProvider = 'pinelabs' | 'worldline';
+
+/** A card machine of a branch, linked to at most one person. */
+export interface CardMachine {
+  id: string;
+  branch_id: string;
+  provider: CardMachineProvider;
+  name: string;
+  /** Worldline's TID, or Pine Labs' client ID. */
+  terminal_id: string;
+  /** Pine Labs only; empty for Worldline. */
+  store_id: string;
+  /** Worldline's MID; may be empty. */
+  merchant_id: string;
+  staff_id: string | null;
+}
+
+export interface CardMachineInput {
+  branch_id: string;
+  provider: CardMachineProvider;
+  name: string;
+  terminal_id: string;
+  store_id?: string;
+  merchant_id?: string;
+  staff_id: string | null;
+}
+
+/** A card/UPI payment taken on Pine Labs from a bill, or reported by Worldline (then without a bill). */
+export interface CardTransaction {
+  id: string;
+  source: 'pinelabs' | 'worldline_card' | 'worldline_upi';
+  payment_mode: 'card' | 'upi';
+  amount_paise: number;
+  /** Ours for Pine Labs; Worldline's own word for a Worldline card payment. */
+  status: string;
+  transaction_type: string;
+  rrn: string;
+  terminal_id: string;
+  merchant_id: string;
+  /** Masked card number or UPI ID. */
+  payer: string;
+  staff_name: string | null;
+  bill_number: string | null;
+  created_at: string;
+}

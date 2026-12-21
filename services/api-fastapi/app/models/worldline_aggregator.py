@@ -1,5 +1,6 @@
 import uuid
 from decimal import Decimal
+from typing import Optional
 
 from sqlalchemy import CheckConstraint, ForeignKey, Index, Numeric, String
 from sqlalchemy.dialects.postgresql import UUID
@@ -23,6 +24,9 @@ class AggregatorTransaction(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
     branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("branches.id"), nullable=False)
+    # The person the reporting machine was linked to at the time (see CardMachine).
+    staff_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("staff_users.id", name="fk_aggregator_transactions_staff"), nullable=True)
     mid: Mapped[str] = mapped_column(String(30), nullable=False)
     tid: Mapped[str] = mapped_column(String(20), nullable=False)
     txn_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)

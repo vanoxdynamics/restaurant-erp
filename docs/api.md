@@ -88,6 +88,10 @@ workers through Redis pub/sub and are only published after the database commit.
   to repeat); `POST /billing/payments/{id}/reverse` voids it the same day (manager approval; `check_only: true` validates first).
   While a payment is pending, other tenders and voiding the bill are refused (`409 terminal_payment_pending`).
   Details: [pos-devices/02-pinelabs-integration.md](pos-devices/02-pinelabs-integration.md).
+- **Card machines.** `/card-machines` (owners, managers) registers a branch's Pine Labs machines (client ID, store ID) and Worldline
+  machines (TID, optional MID), each linked to at most one person. A Pine Labs cloud payment goes to the signed-in person's machine,
+  else to the branch's only unlinked one, else (no machine registered in the branch) to the server's `PINELABS_*` machine; otherwise
+  `card_machine_not_linked`. A Worldline report is filed under the machine's branch and person. `GET /card-transactions` lists both.
 
 ## Business categories and shops
 

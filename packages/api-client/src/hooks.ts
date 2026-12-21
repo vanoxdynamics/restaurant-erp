@@ -39,6 +39,9 @@ import {
   StockSettings,
   VoidApprovalItem,
   ZReport,
+  CardMachine,
+  CardMachineInput,
+  CardTransaction,
 } from './types';
 
 export const QUERY_KEYS = {
@@ -787,5 +790,42 @@ export function useSetOrderCustomer() {
       queryClient.setQueryData(ORDER_KEYS.order(order.id), order);
       queryClient.invalidateQueries({ queryKey: ['customers'] });
     },
+  });
+}
+
+// ---- Card machines -------------------------------------------------------------------
+
+export function useCardMachines(branchId: string) {
+  return useQuery<CardMachine[]>({
+    queryKey: ['cardMachines', branchId],
+    queryFn: () => apiClient.getCardMachines(branchId),
+    enabled: !!branchId,
+  });
+}
+
+export function useCardTransactions(branchId: string, limit = 100) {
+  return useQuery<CardTransaction[]>({
+    queryKey: ['cardTransactions', branchId, limit],
+    queryFn: () => apiClient.getCardTransactions(branchId, limit),
+    enabled: !!branchId,
+  });
+}
+
+export type CardMachineChange =
+  | { kind: 'add'; machine: CardMachineInput }
+  | { kind: 'edit'; id: string; name: string; staffId: string | null }
+  | { kind: 'remove'; id: string };
+
+export function useChangeCardMachine() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (c: CardMachineChange): Promise<void> => {
+      switch (c.kind) {
+        case 'add': await apiClient.addCardMachine(c.machine); return;
+        case 'edit': await apiClient.updateCardMachine(c.id, { name: c.name, staff_id: c.staffId }); return;
+        case 'remove': await apiClient.deleteCardMachine(c.id); return;
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['cardMachines'] }),
   });
 }

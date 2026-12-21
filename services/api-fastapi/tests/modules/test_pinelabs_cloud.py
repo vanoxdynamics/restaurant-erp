@@ -99,7 +99,7 @@ def fake_world(monkeypatch):
     from app.modules.pinelabs_cloud import service as svc
     payment = SimpleNamespace(provider="pinelabs", payment_mode="card", status="pending", amount=Decimal("5"),
                               provider_meta={"billing_ref_no": "REF1234567"})
-    sale = SimpleNamespace()
+    sale = SimpleNamespace(branch_id=None)
     done = []
 
     async def load():
@@ -113,7 +113,11 @@ def fake_world(monkeypatch):
     async def commit(db):
         pass
 
+    async def machine(db, user, branch_id):
+        return svc.machines.PineLabsMachine("22", "33")
+
     monkeypatch.setattr(svc, "commit", commit)
+    monkeypatch.setattr(svc.machines, "pinelabs_machine", machine)
     return svc, svc.Adapter(load, complete), payment, done
 
 
@@ -129,7 +133,7 @@ async def test_service_records_only_clear_answers(monkeypatch):
 
     monkeypatch.setattr(pl, "upload_transaction", upload)
     monkeypatch.setattr(pl, "get_status", status)
-    assert (await svc.send(FakeDb(), adapter))[2] == "pending" and payment.provider_meta["cloud"]["reference_id"] == 5
+    assert (await svc.send(FakeDb(), adapter, None))[2] == "pending" and payment.provider_meta["cloud"]["reference_id"] == 5
     assert (await svc.check(FakeDb(), adapter))[2] == "pending" and not done
     answers["status"] = {"ResponseMessage": "TXN APPROVED", "PlutusTransactionReferenceID": 5}
     assert (await svc.check(FakeDb(), adapter))[2] == "approved" and done == [("approved", "PL5", "TXN APPROVED")]
@@ -140,7 +144,7 @@ async def test_service_refuses_under_one_rupee(monkeypatch):
     svc, adapter, payment, done = fake_world(monkeypatch)
     payment.amount = Decimal("0.50")
     with pytest.raises(Exception) as err:
-        await svc.send(FakeDb(), adapter)
+        await svc.send(FakeDb(), adapter, None)
     assert getattr(err.value, "code", "") == "terminal_amount_too_small" and not done
 
 
@@ -151,7 +155,7 @@ async def test_service_keeps_the_payment_pending_when_pine_labs_is_unreachable(m
         raise pl.PineLabsError("Could not reach Pine Labs")
 
     monkeypatch.setattr(pl, "upload_transaction", down)
-    assert (await svc.send(FakeDb(), adapter))[2] == "unknown" and not done and payment.status == "pending"
+    assert (await svc.send(FakeDb(), adapter, None))[2] == "unknown" and not done and payment.status == "pending"
     payment.provider_meta["cloud"] = {"reference_id": 5}
     monkeypatch.setattr(pl, "get_status", down)
     assert (await svc.check(FakeDb(), adapter))[2] == "unknown" and not done

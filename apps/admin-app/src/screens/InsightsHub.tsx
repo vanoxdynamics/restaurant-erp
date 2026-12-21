@@ -8,10 +8,11 @@ import { DayReport as HardwareDayReport, Outstanding as HardwareOutstanding, Pro
 import { InsightsScreen } from './InsightsScreen';
 import { ZReportsScreen } from './ZReports';
 import { CustomersScreen } from './CustomersScreen';
+import { PaymentsScreen } from './PaymentsScreen';
 
-export type InsightsView = 'overview' | 'reports' | 'customers' | 'accounts' | 'outstanding';
+export type InsightsView = 'overview' | 'reports' | 'customers' | 'accounts' | 'outstanding' | 'payments';
 
-/** Insights: the end-of-day reports (Daily reports), the business over time (Trends) and who buys (Customers), one switch apart. */
+/** Insights: the end-of-day reports (Daily reports), the business over time (Trends), card machine payments (Payments) and who buys (Customers), one switch apart. */
 export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: InsightsView) => void }> = ({ view, onChangeView }) => {
   // A dress shop's reports come from its own module: the day report replaces the Z-report, and sales by product and size over a
   // date range replace the trends, which read restaurant orders and bills.
@@ -28,6 +29,7 @@ export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: In
           ['reports', 'Daily reports'],
           ['overview', shopReports ? 'Sales by product' : 'Trends'],
           ...(hardware ? ([['accounts', 'Accounts'], ['outstanding', 'Outstanding']] as const) : []),
+          ['payments', 'Payments'],
           ['customers', 'Customers'],
         ] as const).map(([key, label]) => (
           <Pressable
@@ -47,6 +49,7 @@ export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: In
       : view === 'reports' ? (apparel ? <ApparelDayReport /> : hardware ? <HardwareDayReport /> : <ZReportsScreen />)
       : view === 'accounts' && hardware ? <HardwareAccountsScreen />
       : view === 'outstanding' && hardware ? <HardwareOutstanding />
+      : view === 'payments' ? <PaymentsScreen />
       : <CustomersScreen />}</View>
   </View>
   );

@@ -2,7 +2,8 @@
 Worldline "post only" retail integration: after a card terminal transaction, Worldline's server posts the result to us.
 
 Their request carries no signature or login, so the URL we give them holds a secret (WORLDLINE_PUSH_TOKEN), optionally
-narrowed to their addresses (WORLDLINE_ALLOWED_IPS). WORLDLINE_TERMINALS says which branch each terminal belongs to.
+narrowed to their addresses (WORLDLINE_ALLOWED_IPS). WORLDLINE_TERMINALS, or the card machines
+added in the admin app, say which branch each terminal belongs to.
 A report is recorded for staff to see; it never marks a bill paid, because nothing in it reliably names one.
 """
 
@@ -28,6 +29,7 @@ from app.models.floor import Branch
 from app.models.worldline import WorldlineTransaction
 from app.models.worldline_aggregator import AggregatorTransaction
 from app.modules.billing.service import mask_card_number
+from app.modules.card_machines.service import worldline_owner
 from app.modules.worldline import crypto
 from app.schemas.worldline import (AggregatorAck, AggregatorEnvelope, AggregatorNotification, WorldlineAck, WorldlinePush,
                                    WorldlineTransactionRead)
@@ -76,7 +78,7 @@ def require_worldline(token: str, request: Request) -> None:
              dependencies=[Depends(require_worldline)])
 async def receive_transaction(payload: WorldlinePush, db: AsyncSession = Depends(get_db)):
     """Record a terminal transaction and acknowledge it. A repeat of the same report is acknowledged and not stored again."""
-    branch_id = settings.WORLDLINE_TERMINALS.get(payload.tid.upper())
+    branch_id, staff_id = await worldline_owner(db, payload.tid)
     if branch_id is None or await db.get(Branch, branch_id) is None:
         logger.warning("Worldline report refused, terminal %r has no branch: rrn=%r amount=%s status=%r",
                        payload.tid, payload.rrn, payload.amount, payload.status)
@@ -84,7 +86,7 @@ async def receive_transaction(payload: WorldlinePush, db: AsyncSession = Depends
     values = payload.model_dump()
     values["masked_card_number"] = mask_card_number(payload.masked_card_number)
     await db.execute(
-        insert(WorldlineTransaction).values(id=uuid.uuid4(), branch_id=branch_id, **values)
+        insert(WorldlineTransaction).values(id=uuid.uuid4(), branch_id=branch_id, staff_id=staff_id, **values)
         .on_conflict_do_nothing(index_elements=["tid", "rrn", "txn_type", "status", "txn_date", "amount"]))
     await db.commit()
     return WorldlineAck(tid=payload.tid, urn=payload.urn)
@@ -109,8 +111,7 @@ async def receive_aggregator_notification(body: AggregatorEnvelope, db: AsyncSes
     except (crypto.CryptoError, ValueError, ValidationError):
         logger.warning("Aggregator notification refused: could not be read")
         return _refused("Invalid request data.")
-    branch_id = (settings.WORLDLINE_TERMINALS.get(note.tid.upper()) if note.tid else None) \
-        or settings.WORLDLINE_MERCHANTS.get(note.mid.upper())
+    branch_id, staff_id = await worldline_owner(db, note.tid, note.mid)
     if branch_id is None or await db.get(Branch, branch_id) is None:
         logger.warning("Aggregator notification refused, merchant %r has no branch: ref_no=%r amount=%s",
                        note.mid, note.ref_no, note.txn_amount)
@@ -118,7 +119,7 @@ async def receive_aggregator_notification(body: AggregatorEnvelope, db: AsyncSes
     values = note.model_dump()
     values["mpan"] = mask_card_number(note.mpan) if note.mpan else ""
     await db.execute(
-        insert(AggregatorTransaction).values(id=uuid.uuid4(), branch_id=branch_id, **values)
+        insert(AggregatorTransaction).values(id=uuid.uuid4(), branch_id=branch_id, staff_id=staff_id, **values)
         .on_conflict_do_nothing(index_elements=["mid", "ref_no", "primary_id"]))
     await db.commit()
     return AggregatorAck(status="SUCCESS")

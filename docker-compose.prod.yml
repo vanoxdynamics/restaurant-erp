@@ -41,6 +41,13 @@ services:
       <<: *prod-env
       # nginx on the host reaches the container through this network's gateway.
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.30.0.1}
+      # Worldline callbacks (see services/api-fastapi/.env.example). Empty = that callback is off.
+      WORLDLINE_PUSH_TOKEN: ${WORLDLINE_PUSH_TOKEN:-}
+      WORLDLINE_ALLOWED_IPS: ${WORLDLINE_ALLOWED_IPS:-}
+      WORLDLINE_TERMINALS: ${WORLDLINE_TERMINALS:-}
+      WORLDLINE_MERCHANTS: ${WORLDLINE_MERCHANTS:-}
+      WORLDLINE_AGG_AES_KEY: ${WORLDLINE_AGG_AES_KEY:-}
+      WORLDLINE_AGG_AES_MODE: ${WORLDLINE_AGG_AES_MODE:-}
     volumes: !reset []
     # Migrations run as a separate step (see docs/hosting-console.md), not on every start.
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

@@ -8,7 +8,7 @@ against a bill is done by the billing service.
 
 import logging
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
@@ -46,9 +46,14 @@ def to_paise(amount: Decimal) -> str:
     return str(int(paise))
 
 
-def _credentials() -> Dict[str, Any]:
+def _machine(store_id: str, client_id: str) -> Tuple[str, str]:
+    """The machine to use: the one given, else the server's default."""
+    return (store_id, client_id) if store_id and client_id else (settings.PINELABS_STORE_ID, settings.PINELABS_CLIENT_ID)
+
+
+def _credentials(store_id: str, client_id: str) -> Dict[str, Any]:
     needed = {"PINELABS_MERCHANT_ID": settings.PINELABS_MERCHANT_ID, "PINELABS_SECURITY_TOKEN": settings.PINELABS_SECURITY_TOKEN,
-              "PINELABS_STORE_ID": settings.PINELABS_STORE_ID, "PINELABS_CLIENT_ID": settings.PINELABS_CLIENT_ID}
+              "PINELABS_STORE_ID": store_id, "PINELABS_CLIENT_ID": client_id}
     missing = [name for name, value in needed.items() if not value]
     if missing:
         raise PineLabsNotConfigured("Pine Labs cloud is not configured: " + ", ".join(missing))
@@ -77,30 +82,35 @@ async def _post(path: str, body: Dict[str, Any], client: Optional[httpx.AsyncCli
 
 async def upload_transaction(
     transaction_number: str, amount: Decimal, sequence_number: int = 1, payment_mode: str = PAYMENT_MODE_ALL,
-    auto_cancel_minutes: int = 5, client: Optional[httpx.AsyncClient] = None,
+    auto_cancel_minutes: int = 5, client: Optional[httpx.AsyncClient] = None, store_id: str = "", client_id: str = "",
 ) -> Dict[str, Any]:
     """Send a billed amount to the terminal. The answer carries PlutusTransactionReferenceID, used to poll or cancel."""
+    store_id, client_id = _machine(store_id, client_id)
     body = {
-        **_credentials(),
+        **_credentials(store_id, client_id),
         "TransactionNumber": str(transaction_number),
         "SequenceNumber": sequence_number,
         "AllowedPaymentMode": payment_mode,
         "Amount": to_paise(amount),
         "UserID": settings.PINELABS_USER_ID,
-        "StoreID": settings.PINELABS_STORE_ID,
-        "ClientID": settings.PINELABS_CLIENT_ID,
+        "StoreID": store_id,
+        "ClientID": client_id,
         "AutoCancelDurationInMinutes": auto_cancel_minutes,
     }
     return await _post(UPLOAD_PATH, body, client)
 
 
-async def get_status(plutus_reference_id: int, client: Optional[httpx.AsyncClient] = None) -> Dict[str, Any]:
-    body = {**_credentials(), "StoreId": settings.PINELABS_STORE_ID, "ClientId": settings.PINELABS_CLIENT_ID,
+async def get_status(plutus_reference_id: int, client: Optional[httpx.AsyncClient] = None, store_id: str = "",
+                     client_id: str = "") -> Dict[str, Any]:
+    store_id, client_id = _machine(store_id, client_id)
+    body = {**_credentials(store_id, client_id), "StoreId": store_id, "ClientId": client_id,
             "PlutusTransactionReferenceID": plutus_reference_id}
     return await _post(STATUS_PATH, body, client)
 
 
-async def cancel_transaction(plutus_reference_id: int, amount: Decimal, client: Optional[httpx.AsyncClient] = None) -> Dict[str, Any]:
-    body = {**_credentials(), "ClientId": settings.PINELABS_CLIENT_ID, "StoreID": settings.PINELABS_STORE_ID,
+async def cancel_transaction(plutus_reference_id: int, amount: Decimal, client: Optional[httpx.AsyncClient] = None,
+                             store_id: str = "", client_id: str = "") -> Dict[str, Any]:
+    store_id, client_id = _machine(store_id, client_id)
+    body = {**_credentials(store_id, client_id), "ClientId": client_id, "StoreID": store_id,
             "PlutusTransactionReferenceID": plutus_reference_id, "Amount": to_paise(amount)}
     return await _post(CANCEL_PATH, body, client)

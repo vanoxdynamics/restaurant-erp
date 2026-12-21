@@ -21,6 +21,7 @@ from app.models.audit import AuditLog, DailyReport, DocumentCounter
 from app.models.inventory import StockLevel, StockMovement, StockPurchase
 from app.models.customers import Customer
 from app.models.devices import Device
+from app.models.card_machine import CardMachine
 from app.models.worldline import WorldlineTransaction
 from app.models.worldline_aggregator import AggregatorTransaction
 from app.models.apparel import (
@@ -135,6 +136,7 @@ __all__ = [
     "StockPurchase",
     "Customer",
     "Device",
+    "CardMachine",
     "WorldlineTransaction",
     "AggregatorTransaction",
 ]

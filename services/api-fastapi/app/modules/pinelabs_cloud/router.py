@@ -42,9 +42,9 @@ class CloudApparelPaymentResult(ApparelPaymentResult):
 
 
 @router.get("/billing/terminal-cloud", response_model=CloudConfigRead)
-async def cloud_config():
+async def cloud_config(user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Whether this server can send card/UPI payments to terminals through Pine Labs' cloud."""
-    return CloudConfigRead(enabled=service.is_enabled())
+    return CloudConfigRead(enabled=await service.is_enabled(db, user))
 
 
 # --- restaurant bills ---------------------------------------------------------------------------------------------------
@@ -71,7 +71,7 @@ def _bill_result(outcome) -> CloudBillPaymentResult:
 @router.post("/billing/payments/{payment_id}/cloud/send", response_model=CloudBillPaymentResult)
 async def send_bill_payment(payment_id: uuid.UUID, user: CurrentUser = Depends(cashier_roles), db: AsyncSession = Depends(get_db)):
     """Send a pending card/UPI payment to the terminal. Sending again only checks it."""
-    return _bill_result(await service.send(db, _bill_adapter(db, user, payment_id)))
+    return _bill_result(await service.send(db, _bill_adapter(db, user, payment_id), user))
 
 
 @router.post("/billing/payments/{payment_id}/cloud/check", response_model=CloudBillPaymentResult)
@@ -110,7 +110,7 @@ def _sale_result(outcome) -> CloudApparelPaymentResult:
 
 @router.post("/apparel/payments/{payment_id}/cloud/send", response_model=CloudApparelPaymentResult, dependencies=dress_shop_only)
 async def send_sale_payment(payment_id: uuid.UUID, user: CurrentUser = Depends(apparel_cashiers), db: AsyncSession = Depends(get_db)):
-    return _sale_result(await service.send(db, _sale_adapter(db, user, payment_id)))
+    return _sale_result(await service.send(db, _sale_adapter(db, user, payment_id), user))
 
 
 @router.post("/apparel/payments/{payment_id}/cloud/check", response_model=CloudApparelPaymentResult, dependencies=dress_shop_only)

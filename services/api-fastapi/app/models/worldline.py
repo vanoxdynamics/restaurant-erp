@@ -1,5 +1,6 @@
 import uuid
 from decimal import Decimal
+from typing import Optional
 
 from sqlalchemy import CheckConstraint, ForeignKey, Index, Numeric, String
 from sqlalchemy.dialects.postgresql import UUID
@@ -23,6 +24,9 @@ class WorldlineTransaction(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
     branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("branches.id"), nullable=False)
+    # The person the reporting machine was linked to at the time (see CardMachine).
+    staff_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("staff_users.id", name="fk_worldline_transactions_staff"), nullable=True)
     tid: Mapped[str] = mapped_column(String(20), nullable=False)
     mid: Mapped[str] = mapped_column(String(30), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)

@@ -74,6 +74,9 @@ import {
   TopSellingItem,
   VoidApprovalItem,
   ZReport,
+  CardMachine,
+  CardMachineInput,
+  CardTransaction,
 } from './types';
 
 // ---------------------------------------------------------------------------
@@ -1034,6 +1037,32 @@ export class RestaurantApiClient {
   /** Removes a table; refused (409 table_in_use) while it has guests or an open order. */
   async deleteTable(tableId: string): Promise<void> {
     await this.request<void>('DELETE', `/floor/tables/${tableId}`);
+  }
+
+  // ---- Card machines --------------------------------------------------------------
+
+  async getCardMachines(branchId: string): Promise<CardMachine[]> {
+    return this.request<CardMachine[]>('GET', '/card-machines', { query: { branch_id: branchId } });
+  }
+
+  /** Refused with `machine_taken` when it is registered already, `staff_has_machine` when the person has one from this provider. */
+  async addCardMachine(machine: CardMachineInput): Promise<CardMachine> {
+    return this.request<CardMachine>('POST', '/card-machines', { body: machine });
+  }
+
+  /** `staff_id: null` unlinks the machine. */
+  async updateCardMachine(machineId: string, changes: { name?: string; staff_id?: string | null }): Promise<CardMachine> {
+    return this.request<CardMachine>('PATCH', `/card-machines/${machineId}`, { body: changes });
+  }
+
+  async deleteCardMachine(machineId: string): Promise<void> {
+    await this.request<void>('DELETE', `/card-machines/${machineId}`);
+  }
+
+  /** The branch's card/UPI payments from Pine Labs and Worldline together, newest first. */
+  async getCardTransactions(branchId: string, limit = 100): Promise<CardTransaction[]> {
+    const raw = await this.request<{ items: Raw[] }>('GET', '/card-transactions', { query: { branch_id: branchId, limit } });
+    return raw.items.map(({ amount, ...rest }) => ({ ...rest, amount_paise: toPaise(amount) }) as CardTransaction);
   }
 
   // ---- Catalog --------------------------------------------------------------------
