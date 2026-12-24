@@ -4,7 +4,9 @@ import { Button, colors, Input, radii, spacing, typography } from '@repo/shared-
 import { formatPaiseToRupees } from '@repo/shared-utils';
 import { ApiError, CashDay, toPaise, useCashDay, useCloseCashDay, useOpenCashDay } from '@repo/api-client';
 import { QueryState } from '../components/QueryState';
+import { UnfinishedPayments } from '../components/UnfinishedPayments';
 import { TopBar } from '../components/TopBar';
+import { useOfflineMode } from '../offline/useOfflineMode';
 import { SettlementLine } from '../devices/pinelabs';
 import { hasTerminalPayments, terminal } from '../devices/terminal';
 
@@ -25,6 +27,8 @@ export const DayEndScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const closeDay = useCloseCashDay();
   const cashDay = dayQuery.data;
   const isOpen = cashDay?.status === 'open';
+  // Cash from sales the server has not seen would be missing from what it expects in the drawer.
+  const { waiting } = useOfflineMode();
 
   const [openingCash, setOpeningCash] = useState('');
   const [counted, setCounted] = useState('');
@@ -72,6 +76,8 @@ export const DayEndScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
+        <UnfinishedPayments />
+
         {hasTerminalPayments() ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>1. Settle card payments</Text>
@@ -108,7 +114,12 @@ export const DayEndScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                 </Text>
                 <Input label="Cash counted in the drawer (₹)" value={counted} onChangeText={setCounted} keyboardType="decimal-pad" />
                 <Text style={styles.hint}>Count without looking at the expected amount; managers see the difference afterwards.</Text>
-                <Button title="Close day" variant="danger" onPress={close} loading={closeDay.isPending} disabled={!counted.trim()} />
+                {waiting ? (
+                  <Text style={styles.warning}>
+                    {waiting} offline {waiting === 1 ? 'sale has' : 'sales have'} not been sent yet. The day can be closed once the internet is back and they are sent.
+                  </Text>
+                ) : null}
+                <Button title="Close day" variant="danger" onPress={close} loading={closeDay.isPending} disabled={!counted.trim() || waiting > 0} />
               </>
             ) : (
               <>

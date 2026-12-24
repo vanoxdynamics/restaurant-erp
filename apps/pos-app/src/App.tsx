@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   useFonts,
   Inter_400Regular,
@@ -17,6 +17,7 @@ import { SignInScreen } from './screens/SignInScreen';
 import { FloorScreen } from './screens/FloorScreen';
 import { OrderScreen } from './screens/OrderScreen';
 import { BillScreen } from './screens/BillScreen';
+import { BillsScreen } from './screens/BillsScreen';
 import { KitchenHome } from './components/KitchenHome';
 import { CounterHomeScreen } from './screens/CounterHomeScreen';
 import { KotPrinterScreen } from './screens/KotPrinterScreen';
@@ -27,22 +28,21 @@ import { RetailMain } from './retail/RetailApp';
 import { WrongApp } from './components/WrongApp';
 import { ReadyAlerts } from './components/ReadyAlerts';
 import { useBusiness } from './business';
+import { OfflineKeeper } from './offline/OfflineKeeper';
 import { PrintStation } from './printing/usePrintStation';
+import { queryClient } from './queryClient';
 import { usePrinterSettings } from './stores/printerStore';
 import { useDeviceStore } from './stores/deviceStore';
 import { IDLE_LOCK_MS, useSessionStore } from './stores/sessionStore';
 import { useCartStore } from './stores/cartStore';
 import { useLockStore } from './stores/lockStore';
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 5000, retry: 1 } },
-});
-
 export type Route =
   | { name: 'home' }
   | { name: 'floor' }
   | { name: 'order'; orderId: string; title: string }
-  | { name: 'bill'; orderId: string; title: string }
+  | { name: 'bill'; orderId: string; title: string; fromBills?: boolean }
+  | { name: 'bills' }
   | { name: 'printer' }
   | { name: 'dayend' };
 
@@ -74,8 +74,8 @@ function RestaurantMain(): React.JSX.Element {
         <BillScreen
           orderId={route.orderId}
           title={route.title}
-          onBack={() => openOrder(route.orderId, route.title)}
-          onDone={home}
+          onBack={() => (route.fromBills ? setRoute({ name: 'bills' }) : openOrder(route.orderId, route.title))}
+          onDone={() => (route.fromBills ? setRoute({ name: 'bills' }) : home())}
         />
       );
     }
@@ -89,6 +89,9 @@ function RestaurantMain(): React.JSX.Element {
         />
       );
     }
+    if (route.name === 'bills') {
+      return <BillsScreen onBack={home} onOpenBill={(orderId, title) => setRoute({ name: 'bill', orderId, title, fromBills: true })} />;
+    }
     if (route.name === 'printer') return <KotPrinterScreen onBack={home} />;
     if (route.name === 'dayend') return <DayEndScreen onBack={home} />;
     if (route.name === 'home') {
@@ -96,6 +99,7 @@ function RestaurantMain(): React.JSX.Element {
         <CounterHomeScreen
           onOpenOrder={openOrder}
           onOpenBill={(orderId, title) => setRoute({ name: 'bill', orderId, title })}
+          onBills={() => setRoute({ name: 'bills' })}
           onNewOrder={() => setRoute({ name: 'floor' })}
           onPrinter={() => setRoute({ name: 'printer' })}
           onDayEnd={() => setRoute({ name: 'dayend' })}
@@ -182,6 +186,8 @@ export default function App(): React.JSX.Element {
         {paymentKind() === 'simulator' ? <SimulatorSheet /> : null}
         {/* The counter prints waiters' KOTs on its own credential, whether or not anyone is signed in; a locked business's is refused. */}
         {deviceStatus === 'registered' && !locked ? <PrintStation /> : null}
+        {/* Sales made offline are sent whoever is signed in, even for a business that has been locked since. */}
+        {deviceStatus === 'registered' ? <OfflineKeeper locked={locked} /> : null}
       </SafeAreaView>
     </QueryClientProvider>
     </SafeAreaProvider>

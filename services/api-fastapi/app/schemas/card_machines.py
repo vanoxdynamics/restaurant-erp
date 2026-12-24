@@ -64,7 +64,7 @@ class CardTransactionRead(BaseModel):
     merchant_id: str
     payer: str  # masked card number or UPI id
     staff_name: Optional[str]
-    bill_number: Optional[str]  # set only for payments taken against a bill here
+    bill_number: Optional[str]  # Worldline: the bill whose hand-keyed payment has this reference and amount
     created_at: datetime
 
 

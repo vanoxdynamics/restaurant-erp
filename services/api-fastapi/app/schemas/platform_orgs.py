@@ -425,8 +425,19 @@ class PineLabsCloudStatus(BaseModel):
     min_amount: str  # no terminal request below this amount
 
 
+class WorldlineStatus(BaseModel):
+    configured: bool  # the card (retail response) endpoint is switched on
+    missing: List[str]
+    upi_configured: bool  # the encrypted UPI / BharatQR notification endpoint can be read
+    upi_missing: List[str]
+    ip_restricted: bool
+    terminals_mapped: int
+    merchants_mapped: int
+
+
 class IntegrationsStatus(BaseModel):
     pinelabs_cloud: PineLabsCloudStatus
+    worldline: WorldlineStatus
 
 
 class Dashboard(BaseModel):

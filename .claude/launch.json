@@ -2,6 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "worldline-test-panel",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "services\\api-fastapi\\venv\\Scripts\\python -u tools\\worldline-test-panel\\panel.py"],
+      "port": 8787
+    },
+    {
       "name": "api",
       "runtimeExecutable": "cmd",
       "runtimeArgs": [
@@ -139,6 +145,27 @@
         "cd apps\\pos-app && set CI=1&& set BROWSER=none&& set EXPO_PUBLIC_APP_VARIANT=retail&& set EXPO_PUBLIC_PINELABS_SIMULATOR=1&& set EXPO_PUBLIC_API_URL=http://localhost:8012&& npx expo start --web --port 8092 --clear"
       ],
       "port": 8092,
+      "autoPort": false
+    },
+    {
+      "name": "web-shop",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/web/preview.mjs", "apps/pos-app/dist/shop", "8095"],
+      "port": 8095,
+      "autoPort": false
+    },
+    {
+      "name": "web-counter",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/web/preview.mjs", "apps/pos-app/dist/counter", "8093"],
+      "port": 8093,
+      "autoPort": false
+    },
+    {
+      "name": "web-portal",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/web/preview.mjs", "apps/admin-app/dist/web", "8090"],
+      "port": 8090,
       "autoPort": false
     }
   ]

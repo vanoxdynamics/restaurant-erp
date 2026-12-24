@@ -146,7 +146,8 @@ async def test_restaurant_counter_sale_has_no_token(client, db, branch, cashier)
 # --- shop item fields and barcode lookup ----------------------------------------------------------------------------------------
 
 
-async def test_item_fields_and_barcode_lookup(client, db, branch, manager, cashier):
+async def test_item_fields_and_barcode_lookup(client, db, redis_client, branch, manager, cashier):
+    await set_category(db, redis_client, branch.organization_id, "grocery")  # /retail is for shops only
     category = await factories.make_category(db, name="Staples")
     body = {"category_id": str(category.id), "name": "Basmati Rice", "base_price": "120.00", "tax_rate": "5.00",
             "barcode": "8901234567890", "sku": "RICE-1", "hsn_code": "1006", "unit": "kg", "sold_by_weight": True}
@@ -169,7 +170,8 @@ async def test_item_fields_and_barcode_lookup(client, db, branch, manager, cashi
     assert r.status_code == 200 and r.json()["barcode"] is None and r.json()["unit"] == "pcs"
 
 
-async def test_barcode_lookup_is_per_business(client, db, branch, cashier):
+async def test_barcode_lookup_is_per_business(client, db, redis_client, branch, cashier):
+    await set_category(db, redis_client, branch.organization_id, "grocery")  # /retail is for shops only
     other_org = await factories.make_org(db, slug="other", name="Other Shop")
     other_cat = await factories.make_category(db, name="X", org=other_org)
     item = await factories.make_menu_item(db, category=other_cat, name="Theirs")
@@ -194,7 +196,8 @@ Milk,Dairy,28,0,0401,l,,MILK-1,yes
 """
 
 
-async def test_csv_import_reports_bad_rows_and_imports_good_ones(client, db, branch, manager, cashier):
+async def test_csv_import_reports_bad_rows_and_imports_good_ones(client, db, redis_client, branch, manager, cashier):
+    await set_category(db, redis_client, branch.organization_id, "grocery")  # /retail is for shops only
     dry = await client.post(f"{API}/retail/items/import", json={"csv": CSV, "dry_run": True}, headers=auth_headers(manager))
     assert dry.status_code == 200, dry.text
     assert (dry.json()["created"], dry.json()["dry_run"]) == (3, True)
@@ -221,14 +224,16 @@ async def test_csv_import_reports_bad_rows_and_imports_good_ones(client, db, bra
     assert (soap["name"], soap["base_price"]) == ("Soap (new)", "38.00")
 
 
-async def test_csv_import_needs_columns_and_a_manager(client, db, branch, manager, cashier):
+async def test_csv_import_needs_columns_and_a_manager(client, db, redis_client, branch, manager, cashier):
+    await set_category(db, redis_client, branch.organization_id, "grocery")  # /retail is for shops only
     r = await client.post(f"{API}/retail/items/import", json={"csv": "name,price\nx,1\n"}, headers=auth_headers(manager))
     assert r.status_code == 422 and r.json()["error"]["details"]["missing"] == ["category"]
     r = await client.post(f"{API}/retail/items/import", json={"csv": CSV}, headers=auth_headers(cashier))
     assert r.status_code == 403
 
 
-async def test_csv_import_refuses_moving_a_barcode_to_another_item(client, db, branch, manager):
+async def test_csv_import_refuses_moving_a_barcode_to_another_item(client, db, redis_client, branch, manager):
+    await set_category(db, redis_client, branch.organization_id, "grocery")  # /retail is for shops only
     await make_item(db, name="Old", barcode="111")
     r = await client.post(f"{API}/retail/items/import", json={"csv": "name,category,price,barcode,sku\nNew,Mains,5,111,NEW-1\n"},
                           headers=auth_headers(manager))

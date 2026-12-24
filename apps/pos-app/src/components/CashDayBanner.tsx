@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { colors, fonts, radii, spacing, typography } from '@repo/shared-ui';
-import { useCashDay } from '@repo/api-client';
+import { useCashDay, useUnfinishedPayments } from '@repo/api-client';
 import { IS_COUNTER } from '../device';
 import { useKitchenPlan } from '../plan';
 import { useSessionStore } from '../stores/sessionStore';
@@ -27,11 +27,22 @@ export function cashButtonLabel(status?: string): string {
 }
 
 /**
- * The reminder on the counter's home screen: the day is not open yet, or a day was left open from an earlier date (the app
+ * The reminder on the counter's home screen: card payments without an answer (the customer may have been charged), the day is not open yet, or a day was left open from an earlier date (the app
  * was closed without closing it). Tapping it goes to the cash screen.
  */
 export const CashDayBanner: React.FC<{ onPress: () => void }> = ({ onPress }) => {
   const cashDay = useCounterCashDay();
+  const unfinished = useUnfinishedPayments(useHandlesCash()).data?.length ?? 0;
+  if (unfinished > 0) {
+    return (
+      <Pressable onPress={onPress} accessibilityRole="button" style={[styles.banner, styles.stale]}>
+        <Icon name="alert-triangle" size={16} color={colors.danger} />
+        <Text style={[styles.text, { color: colors.danger }]}>
+          {unfinished} card/UPI payment{unfinished === 1 ? '' : 's'} not confirmed. Tap to finish {unfinished === 1 ? 'it' : 'them'}.
+        </Text>
+      </Pressable>
+    );
+  }
   if (!cashDay || (cashDay.status === 'open' && !cashDay.stale)) return null;
   const stale = cashDay.status === 'open' && cashDay.stale;
   return (

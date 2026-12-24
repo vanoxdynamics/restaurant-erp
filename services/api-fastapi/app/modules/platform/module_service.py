@@ -335,8 +335,16 @@ def integrations_status() -> Dict[str, Any]:
               "PINELABS_STORE_ID": settings.PINELABS_STORE_ID, "PINELABS_CLIENT_ID": settings.PINELABS_CLIENT_ID}
     missing = [name for name, value in needed.items() if not value]
     host = urlparse(settings.PINELABS_CLOUD_BASE_URL).hostname or ""
+    wl_missing = [name for name, value in {"WORLDLINE_PUSH_TOKEN": settings.WORLDLINE_PUSH_TOKEN}.items() if not value]
+    upi_missing = [name for name, value in {"WORLDLINE_AGG_AES_KEY": settings.WORLDLINE_AGG_AES_KEY,
+                                            "WORLDLINE_AGG_AES_MODE": settings.WORLDLINE_AGG_AES_MODE}.items() if not value]
     return {"pinelabs_cloud": {
         "configured": not missing, "missing": missing,
         "environment": "uat" if "uat" in host.lower() else "production",
         "min_amount": str(settings.PINELABS_MIN_AMOUNT),
+    }, "worldline": {
+        "configured": not wl_missing, "missing": wl_missing,
+        "upi_configured": not wl_missing and not upi_missing, "upi_missing": upi_missing,
+        "ip_restricted": bool(settings.WORLDLINE_ALLOWED_IPS),
+        "terminals_mapped": len(settings.WORLDLINE_TERMINALS), "merchants_mapped": len(settings.WORLDLINE_MERCHANTS),
     }}

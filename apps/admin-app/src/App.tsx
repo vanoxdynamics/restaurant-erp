@@ -7,6 +7,7 @@ import {
   View,
   Pressable,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -22,7 +23,7 @@ import { LivePulseScreen } from './screens/LivePulse';
 import { TodayScreen as ApparelTodayScreen } from './screens/apparel/TodayScreen';
 import { DayReport as HardwareDayReport } from './screens/hardware/ReportsScreen';
 import { FloorObserverScreen } from './screens/FloorObserverScreen';
-import { CatalogHub } from './screens/CatalogHub';
+import { CatalogHub, CatalogView } from './screens/CatalogHub';
 import { VoidApprovalsScreen } from './screens/VoidApprovals';
 import { StaffPINsScreen } from './screens/StaffPINs';
 import { SettingsScreen } from './screens/SettingsScreen';
@@ -33,7 +34,14 @@ import { AppStoreBottomBar, AppStoreTabKey } from './components/AppStoreBottomBa
 import { useAuthStore } from './stores/authStore';
 import { ChangePasswordScreen } from './screens/ChangePasswordScreen';
 import { SignInScreen } from './screens/SignInScreen';
+import PosApp from '../../pos-app/src/App';
+import { useEntryStore } from '../../pos-app/src/entry';
+import './unifiedSession';
 import { BranchPicker } from './components/BranchPicker';
+import { Place, ScreenKey } from './portal/address';
+import { openingPlace, usePageAddress } from './portal/usePageAddress';
+import { navigationFor } from './portal/navigation';
+import { SideNav } from './portal/SideNav';
 import { useEntitlements, useVoidApprovals } from '@repo/api-client';
 
 const queryClient = new QueryClient({
@@ -45,20 +53,20 @@ const queryClient = new QueryClient({
   },
 });
 
-type TabType =
-  | 'LivePulse'
-  | 'Insights'
-  | 'FloorObserver'
-  | 'Tables'
-  | 'MenuBuilder'
-  | 'VoidApprovals'
-  | 'StaffPINs'
-  | 'Settings'
-  | 'Profile';
+// In a browser this is the owners' portal, so it opens on their sign-in; on a phone the staff PIN sign-in comes first.
+if (Platform.OS === 'web') useEntryStore.setState({ mode: 'owner' });
+
+type TabType = ScreenKey;
+
+/** From this width up, the web shows the portal's side menu instead of the phone's top and tab bars. */
+const PORTAL_MIN_WIDTH = 960;
 
 export function AdminAppMain(): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<TabType>('LivePulse');
-  const [insightsView, setInsightsView] = useState<InsightsView>('reports');
+  const [opening] = useState(openingPlace);
+  const [activeTab, setActiveTab] = useState<TabType>(opening?.screen ?? 'LivePulse');
+  const [insightsView, setInsightsView] = useState<InsightsView>(opening?.insights ?? 'reports');
+  const [catalogView, setCatalogView] = useState<CatalogView>(opening?.catalog ?? 'items');
+  const portal = useWindowDimensions().width >= PORTAL_MIN_WIDTH && Platform.OS === 'web';
   // The Dashboard tab reopens whichever half was open last: today's live numbers or the insights.
   const [dashboardView, setDashboardView] = useState<'LivePulse' | 'Insights'>('LivePulse');
   const { currentUser, activeBranchId, activeBranchName, branches } = useAuthStore();
@@ -103,6 +111,15 @@ export function AdminAppMain(): React.JSX.Element {
     setActiveTab(view);
   };
 
+  const place: Place = { screen: activeTab, insights: insightsView, catalog: catalogView };
+  const openPlace = (next: Place) => {
+    if (next.insights) setInsightsView(next.insights);
+    if (next.catalog) setCatalogView(next.catalog);
+    if (next.screen === 'LivePulse' || next.screen === 'Insights') setDashboardView(next.screen);
+    setActiveTab(next.screen);
+  };
+  usePageAddress(place, openPlace);
+
   const renderActiveScreen = () => {
     switch (activeTab) {
       case 'LivePulse':
@@ -111,13 +128,13 @@ export function AdminAppMain(): React.JSX.Element {
         if (entitlements.data?.category === 'hardware') return <HardwareDayReport />;
         return <LivePulseScreen onNavigateToTab={handleNavigateFromScreen} hasKitchenScreen={hasKitchenScreen} />;
       case 'Insights':
-        return <InsightsHub view={insightsView} onChangeView={setInsightsView} />;
+        return <InsightsHub view={insightsView} onChangeView={setInsightsView} hideSwitch={portal} />;
       case 'FloorObserver':
         return <FloorObserverScreen />;
       case 'Tables':
         return hasTables ? <TablesScreen /> : <LivePulseScreen onNavigateToTab={handleNavigateFromScreen} hasKitchenScreen={hasKitchenScreen} />;
       case 'MenuBuilder':
-        return <CatalogHub />;
+        return <CatalogHub view={catalogView} onChangeView={setCatalogView} hideSwitch={portal} />;
       case 'VoidApprovals':
         return hasKitchenScreen ? <VoidApprovalsScreen /> : <LivePulseScreen onNavigateToTab={handleNavigateFromScreen} hasKitchenScreen={false} />;
       case 'StaffPINs':
@@ -128,6 +145,34 @@ export function AdminAppMain(): React.JSX.Element {
         return <ProfileScreen />;
     }
   };
+
+  if (portal) {
+    const category = entitlements.data?.category;
+    const groups = navigationFor({
+      category,
+      hasTables,
+      hasKitchenScreen,
+      hasStock: category === 'apparel' || category === 'hardware' || !!entitlements.data?.modules.includes('inventory'),
+    });
+    return (
+      <View style={styles.portal}>
+        <SideNav
+          groups={groups}
+          current={place}
+          onOpen={openPlace}
+          branchName={activeBranchName}
+          onChangeBranch={branches.length > 1 ? () => setBranchPickerOpen(true) : undefined}
+          userName={currentUser?.full_name ?? 'Owner'}
+          initials={initials}
+          pendingApprovals={pendingCount}
+        />
+        <View style={styles.portalMain} role="main">
+          <View style={styles.portalPage}>{renderActiveScreen()}</View>
+        </View>
+        <BranchPicker visible={branchPickerOpen} onClose={() => setBranchPickerOpen(false)} />
+      </View>
+    );
+  }
 
   return (
     // No bottom edge: screens run to the very bottom behind the floating tab bar, which places itself above the home indicator.
@@ -221,6 +266,12 @@ export default function App(): React.JSX.Element {
   // If loading fails, carry on with the system font rather than blocking the app.
   const status = useAuthStore((s) => s.status);
   const restore = useAuthStore((s) => s.restore);
+  const mode = useEntryStore((s) => s.mode);
+  const setMode = useEntryStore((s) => s.setMode);
+  const setToOwner = useEntryStore((s) => s.setToOwner);
+
+  // The staff sign-in offers a way back to the owner sign-in.
+  useEffect(() => setToOwner(() => setMode('owner')), [setToOwner, setMode]);
 
   useEffect(() => {
     void restore();
@@ -234,6 +285,10 @@ export default function App(): React.JSX.Element {
   if ((!fontsLoaded && !fontError) || status === 'restoring') {
     return <View style={styles.container} />;
   }
+
+  // Signed in as an owner or manager: always the admin screens. Otherwise the person picks how to sign in, and the till
+  // (tables, orders, kitchen) is what a staff sign-in opens, by the role the server gave them.
+  if (status !== 'signed_in' && mode === 'staff') return <PosApp />;
 
   // Android draws apps edge to edge: without safe areas the top bar sits under the status bar and the tab bar under the
   // navigation bar. The sign-in screen gets the same insets as the signed-in app.
@@ -257,6 +312,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  portal: { flex: 1, flexDirection: 'row', backgroundColor: colors.background },
+  portalMain: { flex: 1, minWidth: 0, alignItems: 'center' },
+  // Wide enough for tables and charts, narrow enough that a row's label and its amount still read as one line.
+  portalPage: { flex: 1, width: '100%', maxWidth: 1080, paddingTop: spacing.md },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

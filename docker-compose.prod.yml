@@ -23,6 +23,14 @@ x-prod-env: &prod-env
   PLATFORM_ALERT_WEBHOOK_SECRET: ${PLATFORM_ALERT_WEBHOOK_SECRET:-}
   PLATFORM_FOUR_EYES: ${PLATFORM_FOUR_EYES:-false}
   DB_SET_ROLE: ${DB_SET_ROLE:-}
+  # Pine Labs cloud card/UPI payments (production values). Used by the API to charge and by the worker to finish payments the
+  # till never got an answer for. Empty merchant id or token = switched off: staff key card and UPI references in by hand.
+  PINELABS_CLOUD_BASE_URL: ${PINELABS_CLOUD_BASE_URL:-https://www.plutuscloudservice.in:8201}
+  PINELABS_MERCHANT_ID: ${PINELABS_MERCHANT_ID:-}
+  PINELABS_SECURITY_TOKEN: ${PINELABS_SECURITY_TOKEN:-}
+  PINELABS_STORE_ID: ${PINELABS_STORE_ID:-}
+  PINELABS_CLIENT_ID: ${PINELABS_CLIENT_ID:-}
+  PINELABS_USER_ID: ${PINELABS_USER_ID:-}
 
 services:
   postgres:

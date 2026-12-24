@@ -24,6 +24,8 @@ interface OpenBill {
 export interface CounterHomeProps {
   onOpenOrder: (orderId: string, title: string) => void;
   onOpenBill: (orderId: string, title: string) => void;
+  /** The day's bills, paid ones too. */
+  onBills: () => void;
   onNewOrder: () => void;
   onPrinter: () => void;
   onDayEnd: () => void;
@@ -33,7 +35,7 @@ export interface CounterHomeProps {
  * The counter device's home: every open table and takeaway with what it owes, so the cashier can bill whatever comes to the
  * counter. Waiters fill these from their phones.
  */
-export const CounterHomeScreen: React.FC<CounterHomeProps> = ({ onOpenOrder, onOpenBill, onNewOrder, onPrinter, onDayEnd }) => {
+export const CounterHomeScreen: React.FC<CounterHomeProps> = ({ onOpenOrder, onOpenBill, onBills, onNewOrder, onPrinter, onDayEnd }) => {
   const device = useDeviceStore((s) => s.device)!;
   const floorQuery = useFloorLayout(device.branchId);
   const takeawayQuery = useOpenTakeaways(device.branchId);
@@ -81,6 +83,9 @@ export const CounterHomeScreen: React.FC<CounterHomeProps> = ({ onOpenOrder, onO
       <View style={styles.actions}>
         <Button title="New order" onPress={onNewOrder} icon={<Icon name="plus" size={16} color={colors.textInverse} />} style={{ flex: 1 }} />
         <Button title={plan.slip ? 'KOT printer' : 'Printer'} variant="secondary" onPress={onPrinter} icon={<Icon name="printer" size={16} color={colors.text} />} />
+        {canBill ? (
+          <Button title="Bills" variant="secondary" onPress={onBills} icon={<Icon name="file-text" size={16} color={colors.text} />} />
+        ) : null}
         {canBill ? (
           <Button title={cashButtonLabel(cashDay?.status)} variant="secondary" onPress={onDayEnd} icon={<Icon name={cashDay?.status === 'open' ? 'moon' : 'sun'} size={16} color={colors.text} />} />
         ) : null}

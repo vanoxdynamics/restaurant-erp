@@ -12,6 +12,7 @@ import { QueryState } from '../components/QueryState';
 import { TopBar } from '../components/TopBar';
 import { printHtml } from '../printing/printHtml';
 import { PayPanel, Row, type TenderApi, type TenderSale } from '../retailkit/PayPanel';
+import { cloudCalls } from '../retailkit/cloudCharge';
 import { cartSignature, qtyText, useHardwareCartStore } from './hardwareCartStore';
 
 const money = (paise: number) => formatPaiseToRupees(paise);
@@ -121,6 +122,8 @@ export const PayScreen: React.FC<PayScreenProps> = ({ saleId, onBack, onDone, on
   };
 
   const api: TenderApi = useMemo(() => ({
+    upiScope: 'hardware',
+    cloud: cloudCalls('hardware', () => queryClient.invalidateQueries({ queryKey: ['hardware', 'sale', saleId] })),
     record: ({ mode, amountPaise, reference, idempotencyKey }) => refreshed(hardwareSalesApi.pay(saleId, { mode, amountPaise, reference }, idempotencyKey)),
     split: (tenders, key) => refreshed(hardwareSalesApi.split(saleId, tenders, key)),
     startTerminal: ({ mode, amountPaise, idempotencyKey }) => refreshed(hardwareSalesApi.startTerminal(saleId, { mode, amountPaise }, idempotencyKey)),

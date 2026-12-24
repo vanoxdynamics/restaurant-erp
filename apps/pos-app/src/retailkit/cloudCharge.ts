@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiClient, type CloudPaymentState } from '@repo/api-client';
+import { apiClient, type CloudPaymentState, type PaymentScope } from '@repo/api-client';
 import { useSessionStore } from '../stores/sessionStore';
 
 /**
@@ -14,7 +14,7 @@ export interface CloudCalls {
   cancel(paymentId: string): Promise<CloudPaymentState>;
 }
 
-export const cloudCalls = (scope: 'billing' | 'apparel', after?: () => Promise<unknown>): CloudCalls => {
+export const cloudCalls = (scope: PaymentScope, after?: () => Promise<unknown>): CloudCalls => {
   const call = (action: 'send' | 'check' | 'cancel') => async (paymentId: string) => {
     try {
       return await apiClient.pinelabsCloud(scope, paymentId, action);

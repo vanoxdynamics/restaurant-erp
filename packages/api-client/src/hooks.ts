@@ -8,6 +8,8 @@ import {
   PaymentInput,
   PaymentOutcome,
   BillDiscount,
+  BillRefundInput,
+  UnfinishedPayment,
   CartLine,
   BusinessOverview,
   BusinessProfile,
@@ -42,6 +44,7 @@ import {
   CardMachine,
   CardMachineInput,
   CardTransaction,
+  CardMachineProvider,
 } from './types';
 
 export const QUERY_KEYS = {
@@ -406,7 +409,11 @@ export function useZReport(branchId: string, date?: string) {
 
 // ---- Waiter: orders & kitchen tickets ---------------------------------------------------
 
-export const BILL_KEYS = { forOrder: (orderId: string) => ['bill', orderId] as const };
+export const BILL_KEYS = {
+  forOrder: (orderId: string) => ['bill', orderId] as const,
+  list: ['bills'] as const,
+  unfinished: ['unfinishedPayments'] as const,
+};
 
 export const ORDER_KEYS = {
   order: (orderId: string) => ['order', orderId] as const,
@@ -462,6 +469,8 @@ export function useCreateOrder() {
       guestCount: number;
       items?: CartLine[];
       idempotencyKey?: string;
+      clientSaleId?: string;
+      timeoutMs?: number;
     }) => apiClient.createOrder(input),
     onSuccess: (order) => invalidate(order.id),
   });
@@ -593,6 +602,8 @@ function useInvalidateBilling() {
   const invalidateOrder = useInvalidateOrder();
   return (orderId: string) => {
     queryClient.invalidateQueries({ queryKey: BILL_KEYS.forOrder(orderId) });
+    queryClient.invalidateQueries({ queryKey: BILL_KEYS.list });
+    queryClient.invalidateQueries({ queryKey: BILL_KEYS.unfinished });
     invalidateOrder(orderId);
   };
 }
@@ -632,6 +643,49 @@ export function useReverseTerminalPayment() {
       orderId: string; paymentId: string; reason: string; approverPin?: string; details?: TerminalOutcome['details']; checkOnly?: boolean;
     }) => apiClient.reverseTerminalPayment(paymentId, { reason, approver_pin: approverPin, details, check_only: checkOnly }),
     onSettled: (_data, _error, vars) => invalidate(vars.orderId),
+  });
+}
+
+/** A branch's bills of one business day (paid ones too), newest first. */
+export function useBills(branchId: string, businessDate: string) {
+  return useQuery<Bill[]>({
+    queryKey: [...BILL_KEYS.list, branchId, businessDate],
+    queryFn: () => apiClient.listBills(branchId, businessDate),
+    enabled: !!branchId,
+  });
+}
+
+export function useVoidBill() {
+  const invalidate = useInvalidateBilling();
+  return useMutation({
+    mutationFn: ({ billId, reason, approverPin }: { orderId: string; billId: string; reason: string; approverPin?: string }) =>
+      apiClient.voidBill(billId, reason, approverPin),
+    onSettled: (_data, _error, vars) => invalidate(vars.orderId),
+  });
+}
+
+export function useRefundBill() {
+  const invalidate = useInvalidateBilling();
+  return useMutation({
+    mutationFn: ({ billId, refund, idempotencyKey }: { orderId: string; billId: string; refund: BillRefundInput; idempotencyKey: string }) =>
+      apiClient.refundBill(billId, refund, idempotencyKey),
+    onSettled: (_data, _error, vars) => invalidate(vars.orderId),
+  });
+}
+
+/** Card/UPI terminal payments without a result: to be finished before the day is closed. */
+export function useUnfinishedPayments(enabled = true) {
+  return useQuery<UnfinishedPayment[]>({
+    queryKey: BILL_KEYS.unfinished, queryFn: () => apiClient.getUnfinishedPayments(), enabled, refetchInterval: 60000,
+  });
+}
+
+export function useUpdateBranchUpi() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ branchId, vpa, payeeName }: { branchId: string; vpa: string; payeeName: string }) =>
+      apiClient.updateBranchUpi(branchId, { vpa, payeeName }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.branches }),
   });
 }
 
@@ -803,11 +857,13 @@ export function useCardMachines(branchId: string) {
   });
 }
 
-export function useCardTransactions(branchId: string, limit = 100) {
+/** Refreshed every 15 seconds while shown, so a payment taken on a machine appears by itself. */
+export function useCardTransactions(branchId: string, limit = 100, provider?: CardMachineProvider) {
   return useQuery<CardTransaction[]>({
-    queryKey: ['cardTransactions', branchId, limit],
-    queryFn: () => apiClient.getCardTransactions(branchId, limit),
+    queryKey: ['cardTransactions', branchId, limit, provider ?? 'all'],
+    queryFn: () => apiClient.getCardTransactions(branchId, limit, provider),
     enabled: !!branchId,
+    refetchInterval: 15000,
   });
 }
 

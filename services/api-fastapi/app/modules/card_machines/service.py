@@ -7,9 +7,11 @@ Card machines and who uses them. A machine belongs to one branch and can be link
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import List, Optional, Sequence, Set, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +19,7 @@ from app.core.auth import CurrentUser, require_branch_access
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.errors import Conflict, ValidationFailed
+from app.core.enums import PaymentStatus
 from app.core.events import commit
 from app.core.lookups import get_or_404
 from app.models import (AggregatorTransaction, ApparelPayment, ApparelSale, Bill, CardMachine, HardwarePayment, HardwareSale,
@@ -149,6 +152,10 @@ async def worldline_owner(db: AsyncSession, tid: str, mid: str = "") -> Tuple[Op
     return branch_id, machine.staff_id if machine is not None and machine.branch_id == branch_id else None
 
 
+SALES = ((Payment, Bill, Payment.bill_id, Bill.bill_number),
+         (ApparelPayment, ApparelSale, ApparelPayment.sale_id, ApparelSale.sale_number),
+         (HardwarePayment, HardwareSale, HardwarePayment.sale_id, HardwareSale.sale_number))
+
 # --- the list of card/UPI payments ----------------------------------------------------------------------------------------
 
 
@@ -165,12 +172,41 @@ def _pinelabs_row(payment, number: str, staff_name: Optional[str]) -> CardTransa
         payer=text("CardNumber"), staff_name=staff_name, bill_number=number, created_at=payment.created_at)
 
 
-async def list_transactions(db: AsyncSession, branch_id: uuid.UUID, limit: int) -> List[CardTransactionRead]:
+MATCH_WINDOW = timedelta(days=1)
+
+
+async def _bills_by_reference(db: AsyncSession, branch_id: uuid.UUID, wanted: List[Tuple[Decimal, datetime, Set[str]]],
+                              ) -> List[Optional[str]]:
+    """
+    The bill each Worldline report belongs to: a payment keyed in by hand with the report's RRN, UPI reference or approval code,
+    for the same amount, within a day. Only shown to staff; it never pays anything. Two candidates means no answer.
+    """
+    references = set().union(*(refs for _, _, refs in wanted)) if wanted else set()
+    if not references:
+        return [None] * len(wanted)
+    first, last = min(at for _, at, _ in wanted) - MATCH_WINDOW, max(at for _, at, _ in wanted) + MATCH_WINDOW
+    keyed: List[Tuple[str, Decimal, datetime, str]] = []
+    for model, sale, key, number in SALES:
+        reference = func.upper(func.trim(model.reference_id))
+        keyed += [tuple(row) for row in await db.execute(
+            select(reference, model.amount, model.created_at, number).join(sale, sale.id == key)
+            .where(sale.branch_id == branch_id, model.provider == "manual", model.status == PaymentStatus.SUCCESS.value,
+                   model.created_at.between(first, last), reference.in_(references)))]
+    out: List[Optional[str]] = []
+    for amount, at, refs in wanted:
+        found = {bill for ref, paid, when, bill in keyed if ref in refs and paid == amount and abs(when - at) <= MATCH_WINDOW}
+        out.append(found.pop() if len(found) == 1 else None)
+    return out
+
+
+def _references(*values: str) -> Set[str]:
+    return {v.strip().upper() for v in values if v and len(v.strip()) >= 4}
+
+
+async def list_transactions(db: AsyncSession, branch_id: uuid.UUID, limit: int, provider: Optional[str] = None) -> List[CardTransactionRead]:
     """The branch's latest card/UPI payments: taken on Pine Labs from a bill, or reported by Worldline. Newest first."""
     items: List[CardTransactionRead] = []
-    for model, sale, key, number in ((Payment, Bill, Payment.bill_id, Bill.bill_number),
-                                     (ApparelPayment, ApparelSale, ApparelPayment.sale_id, ApparelSale.sale_number),
-                                     (HardwarePayment, HardwareSale, HardwarePayment.sale_id, HardwareSale.sale_number)):
+    for model, sale, key, number in SALES if provider != WORLDLINE else ():
         rows = await db.execute(
             select(model, number, StaffUser.full_name).join(sale, sale.id == key)
             .outerjoin(StaffUser, StaffUser.id == model.received_by_id)
@@ -178,20 +214,29 @@ async def list_transactions(db: AsyncSession, branch_id: uuid.UUID, limit: int) 
             .order_by(model.created_at.desc()).limit(limit))
         items += [_pinelabs_row(*row) for row in rows]
 
+    if provider == PINELABS:
+        return sorted(items, key=lambda t: t.created_at, reverse=True)[:limit]
+
     def reports(model):
         return (select(model, StaffUser.full_name).outerjoin(StaffUser, StaffUser.id == model.staff_id)
                 .where(model.branch_id == branch_id).order_by(model.created_at.desc()).limit(limit))
 
-    for txn, staff_name in await db.execute(reports(WorldlineTransaction)):
+    cards = (await db.execute(reports(WorldlineTransaction))).all()
+    card_bills = await _bills_by_reference(
+        db, branch_id, [(t.amount, t.created_at, _references(t.rrn, t.app_code)) for t, _ in cards])
+    for (txn, staff_name), bill_number in zip(cards, card_bills, strict=True):
         items.append(CardTransactionRead(
             id=txn.id, source="worldline_card", payment_mode="card", amount=txn.amount, status=txn.status,
             transaction_type=txn.txn_type, rrn=txn.rrn, terminal_id=txn.tid, merchant_id=txn.mid,
-            payer=txn.masked_card_number, staff_name=staff_name, bill_number=None, created_at=txn.created_at))
+            payer=txn.masked_card_number, staff_name=staff_name, bill_number=bill_number, created_at=txn.created_at))
 
-    for txn, staff_name in await db.execute(reports(AggregatorTransaction)):
+    upis = (await db.execute(reports(AggregatorTransaction))).all()
+    upi_bills = await _bills_by_reference(
+        db, branch_id, [(t.txn_amount, t.created_at, _references(t.ref_no, t.primary_id, t.auth_code)) for t, _ in upis])
+    for (txn, staff_name), bill_number in zip(upis, upi_bills, strict=True):
         card = txn.transaction_type == "1"
         items.append(CardTransactionRead(
             id=txn.id, source="worldline_upi", payment_mode="card" if card else "upi", amount=txn.txn_amount, status="success",
             transaction_type="BharatQR" if card else "UPI", rrn=txn.ref_no, terminal_id=txn.tid, merchant_id=txn.mid,
-            payer=txn.mpan if card else txn.customer_vpa, staff_name=staff_name, bill_number=None, created_at=txn.created_at))
+            payer=txn.mpan if card else txn.customer_vpa, staff_name=staff_name, bill_number=bill_number, created_at=txn.created_at))
     return sorted(items, key=lambda t: t.created_at, reverse=True)[:limit]

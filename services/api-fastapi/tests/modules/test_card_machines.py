@@ -165,3 +165,34 @@ async def test_a_terminal_the_server_gave_to_another_branch_cannot_be_claimed(cl
     monkeypatch.setattr(settings, "WORLDLINE_TERMINALS", {"TERM9": other.id})
     r = await add(client, manager, branch, expect=409, provider="worldline", terminal_id="TERM9", store_id=None)
     assert r["error"]["code"] == "machine_taken"
+
+
+async def test_a_worldline_report_shows_the_bill_whose_keyed_payment_has_its_reference(client, db, branch, manager, cashier, table, table2):
+    from app.models import WorldlineTransaction
+    from sqlalchemy import update
+    from tests import factories
+    from tests.flows import bill, create_order, fire, line, pay
+
+    await add(client, manager, branch, provider="worldline", terminal_id="term1", store_id=None, staff_id=str(cashier.id))
+    item = await factories.make_menu_item(db, name="Dosa", price="100.00")
+    order = await create_order(client, cashier, table, items=[line(item)])
+    await fire(client, cashier, order["id"])
+    b = await bill(client, cashier, order["id"])
+    assert (await pay(client, cashier, b["id"], b["grand_total"], mode="card", reference="rrn12345")).status_code == 200
+    assert (await report(client, "TERM1", rrn="RRN12345")).status_code == 200
+
+    async def shown():
+        rows = (await client.get(f"{API}/card-transactions?branch_id={branch.id}", headers=auth_headers(manager))).json()["items"]
+        return next(r["bill_number"] for r in rows if r["source"] == "worldline_card")
+
+    assert await shown() is None  # the amounts differ
+    await db.execute(update(WorldlineTransaction).values(amount=b["grand_total"]))
+    await db.commit()
+    assert await shown() == b["bill_number"]
+
+    async def sources(query):
+        r = await client.get(f"{API}/card-transactions?branch_id={branch.id}{query}", headers=auth_headers(manager))
+        return [t["source"] for t in r.json()["items"]]
+
+    assert await sources("&provider=worldline") == ["worldline_card"]
+    assert await sources("&provider=pinelabs") == []

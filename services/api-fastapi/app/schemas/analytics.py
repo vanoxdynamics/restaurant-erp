@@ -31,6 +31,11 @@ class ZReportResponse(BaseModel):
     cash_collected: Decimal
     card_collected: Decimal
     upi_collected: Decimal
+    # Given back that day, whichever day the bill was from. The collected amounts above are before refunds.
+    cash_refunded: Decimal = Decimal("0.00")
+    card_refunded: Decimal = Decimal("0.00")
+    upi_refunded: Decimal = Decimal("0.00")
+    total_refunds: Decimal = Decimal("0.00")
     voided_orders_count: int
     voided_bills_count: int
     total_bills_count: int
@@ -103,6 +108,7 @@ class OverviewTotals(BaseModel):
     guests: int  # dine-in guests
     cancellations: int  # voided KOTs, cancelled items and orders, voided bills
     cancelled_amount: Decimal
+    refunds: Decimal = Decimal("0.00")  # given back in the period; not taken off net_sales
 
 
 class OverviewResponse(BaseModel):

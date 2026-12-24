@@ -15,12 +15,13 @@ from app.models.catalog import Category, ItemVariant, MenuItem, ModifierGroup, M
 from app.models.floor import Branch, DiningTable, Floor
 from app.models.orders import Order, OrderItem, OrderItemModifier
 from app.models.kots import KOT, KOTItem, VoidRequest
-from app.models.billing import Bill, Payment
+from app.models.billing import Bill, BillRefund, Payment
 from app.models.staff import Shift, StaffUser
 from app.models.audit import AuditLog, DailyReport, DocumentCounter
 from app.models.inventory import StockLevel, StockMovement, StockPurchase
 from app.models.customers import Customer
 from app.models.devices import Device
+from app.models.offline_sales import OfflineSale
 from app.models.card_machine import CardMachine
 from app.models.worldline import WorldlineTransaction
 from app.models.worldline_aggregator import AggregatorTransaction
@@ -125,6 +126,7 @@ __all__ = [
     "KOTItem",
     "VoidRequest",
     "Bill",
+    "BillRefund",
     "Payment",
     "StaffUser",
     "Shift",
@@ -136,6 +138,7 @@ __all__ = [
     "StockPurchase",
     "Customer",
     "Device",
+    "OfflineSale",
     "CardMachine",
     "WorldlineTransaction",
     "AggregatorTransaction",

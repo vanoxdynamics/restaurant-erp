@@ -3,8 +3,13 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { Button, colors, fonts, radii, spacing, typography } from '@repo/shared-ui';
 import { ApiError, RosterEntry, useSignInRoster } from '@repo/api-client';
 import { roleLabel } from '@repo/shared-utils';
+import { OwnerSignInLink } from '../components/OwnerSignInLink';
 import { rememberCategory, useBusiness } from '../business';
+import { OfflineBanner } from '../offline/OfflineBanner';
+import { useConnection } from '../offline/connection';
+import { useOfflineStore } from '../offline/offlineStore';
 import { rosterCacheKey, useDeviceStore } from '../stores/deviceStore';
+import { useSessionStore } from '../stores/sessionStore';
 import { storage } from '../stores/storage';
 
 /** After this long without an answer the screen offers a retry instead of only spinning. */
@@ -57,6 +62,18 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
 
   // The token is rejected when it has expired or the link was revoked; linking again fixes it.
   const unlinked = roster.error instanceof ApiError && roster.error.status === 401;
+  const online = useConnection((s) => s.online);
+  const permitted = useOfflineStore((s) => s.permission?.branchId === device.branchId);
+  const offlineCashier = useOfflineStore((s) => s.cashier);
+  const note = useSessionStore((s) => s.note);
+  // Without the server only the last cashier can get in, so the others are shown as out of reach.
+  const reachable = (id: string) => online || !permitted || id === offlineCashier?.id;
+
+  // The connection came back while this list was on the screen.
+  const { refetch } = roster;
+  useEffect(() => {
+    if (online) void refetch();
+  }, [online, refetch]);
   const people = unlinked ? [] : roster.data ?? cached ?? [];
   const waiting = !roster.data && roster.isFetching;
 
@@ -64,6 +81,15 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
     <View style={styles.container}>
       <Text style={styles.branch}>{device.branchName}</Text>
       <Text style={styles.title}>Who's working?</Text>
+      <OfflineBanner />
+      {note ? <Text style={[styles.empty, { marginTop: spacing.md }]}>{note}</Text> : null}
+      {!online && permitted ? (
+        <Text style={[styles.empty, { marginVertical: spacing.md }]}>
+          {offlineCashier
+            ? `Until the internet is back, only ${offlineCashier.name} can sign in.`
+            : 'Nobody can sign in until the internet is back. A cashier has to have signed in on this till before.'}
+        </Text>
+      ) : null}
 
       {waiting && !people.length ? <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.xl }} /> : null}
 
@@ -76,7 +102,7 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
         </View>
       ) : null}
 
-      {roster.isError && !roster.isFetching ? (
+      {roster.isError && !roster.isFetching && (online || !permitted) ? (
         <View style={styles.message}>
           <Text style={styles.error}>
             {unlinked
@@ -102,9 +128,10 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
           <Pressable
             key={person.id}
             onPress={() => onSelect(person)}
+            disabled={!reachable(person.id)}
             accessibilityRole="button"
             accessibilityLabel={`${person.full_name}, ${roleLabel(person.role, category)}`}
-            style={({ pressed }) => [styles.tile, pressed ? styles.tilePressed : null]}
+            style={({ pressed }) => [styles.tile, pressed ? styles.tilePressed : null, reachable(person.id) ? null : { opacity: 0.4 }]}
           >
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>{initials(person.full_name)}</Text>
@@ -116,6 +143,7 @@ export const StaffPickerScreen: React.FC<StaffPickerScreenProps> = ({ onSelect }
           </Pressable>
         ))}
       </ScrollView>
+      <OwnerSignInLink />
     </View>
   );
 };

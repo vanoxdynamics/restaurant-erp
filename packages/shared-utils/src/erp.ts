@@ -47,7 +47,7 @@ const MODULES: { key: string; types: string[]; name: string; description: string
   { key: 'kds', types: FOOD, name: 'Kitchen display', description: 'Orders on a kitchen screen instead of printed slips' },
   { key: 'analytics', types: COUNTER, name: 'Analytics & reports', description: 'Live sales, trends, Z-reports and audit log' },
   { key: 'inventory', types: COUNTER, name: 'Inventory', description: 'Stock per branch, purchases, adjustments and low-stock alerts' },
-  { key: 'offline_billing', types: COUNTER, name: 'Offline billing', description: 'Keep billing in cash when the internet is down' },
+  { key: 'offline_billing', types: COUNTER, name: 'Offline billing', description: 'Keep billing at the till when the internet is down' },
   {
     key: 'apparel',
     types: ['apparel'],

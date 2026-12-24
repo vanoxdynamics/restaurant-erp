@@ -213,6 +213,16 @@ export interface PineLabsCloudStatus {
   min_amount: string;
 }
 
+export interface WorldlineStatus {
+  configured: boolean;
+  missing: string[];
+  upi_configured: boolean;
+  upi_missing: string[];
+  ip_restricted: boolean;
+  terminals_mapped: number;
+  merchants_mapped: number;
+}
+
 export interface Dashboard {
   organizations_by_status: Record<string, number>;
   /** Business type -> subscribers that are not cancelled. */
@@ -227,7 +237,7 @@ export interface Dashboard {
   outstanding: Record<string, string>;
   open_invoices: number;
   overdue_invoices: number;
-  integrations?: { pinelabs_cloud: PineLabsCloudStatus } | null;
+  integrations?: { pinelabs_cloud: PineLabsCloudStatus; worldline?: WorldlineStatus } | null;
 }
 
 export interface Approval {

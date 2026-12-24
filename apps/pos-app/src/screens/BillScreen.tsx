@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
-import { Badge, BadgeProps, Button, colors, fonts, Input, Modal, radii, spacing, typography } from '@repo/shared-ui';
-import { formatPaiseToRupees, PaymentMode } from '@repo/shared-utils';
+import { Badge, BadgeProps, Button, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
+import { formatPaiseToRupees, PaymentMode, StaffRole } from '@repo/shared-utils';
 import {
   ApiError,
   apiClient,
@@ -25,13 +25,18 @@ import { useBusiness } from '../business';
 import { Choice } from '../components/Choice';
 import { CustomerSheet, customerSummary } from '../components/CustomerSheet';
 import { QueryState } from '../components/QueryState';
+import { RefundSheet, VoidBillSheet } from '../components/BillActionSheets';
+import { ReverseSheet } from '../components/ReverseSheet';
+import { UpiQrCard } from '../components/UpiQrCard';
 import { TopBar } from '../components/TopBar';
 import { printerKind } from '../device';
 import { TransactionResult } from '../devices/pinelabs';
 import { hasLinePrinter, hasTerminalPayments, terminal } from '../devices/terminal';
 import { printHtml } from '../printing/printHtml';
 import { chargeThroughCloud, cloudCalls, useCloudEnabled } from '../retailkit/cloudCharge';
+import { reversalWay } from '../retailkit/reversal';
 import { usePrinterSettings } from '../stores/printerStore';
+import { useSessionStore } from '../stores/sessionStore';
 
 const money = (paise: number) => formatPaiseToRupees(paise);
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
@@ -43,6 +48,9 @@ const BILL_BADGE: Record<Bill['status'], BadgeProps['variant']> = {
   voided: 'danger',
   refunded: 'neutral',
 };
+
+/** Pine Labs does not take a terminal request under Rs 1 (the server refuses it too). */
+const MIN_TERMINAL_PAISE = 100;
 
 const PAYMENT_STATUS: Record<BillPayment['status'], string | null> = {
   success: null,
@@ -125,6 +133,12 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
   // Voided on the terminal but not yet recorded (e.g. the connection dropped): retried without voiding the card again.
   const [unrecordedVoid, setUnrecordedVoid] = useState<{ payment: BillPayment; reason: string; pin: string; details: TransactionResult['details'] } | null>(null);
 
+  const [voidingBill, setVoidingBill] = useState(false);
+  const [refunding, setRefunding] = useState(false);
+  const role = useSessionStore((s) => s.user?.role);
+  // The server's rule for cancelling and refunding: not waiters, even where they may take payment.
+  const mayCorrect = role !== StaffRole.WAITER;
+
   // One key per distinct attempt: retrying the same tender is safe, a different tender gets a new key.
   const [generateKey, setGenerateKey] = useState(newIdempotencyKey);
   const [payKey, setPayKey] = useState(newIdempotencyKey);
@@ -141,7 +155,8 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
   const amountPaise = toPaise(amount);
   const overBalance = mode !== PaymentMode.CASH && amountPaise > balance;
   const missingReference = !viaTerminal && !!tender.referenceLabel && !reference.trim();
-  const canPay = amountPaise > 0 && !overBalance && !missingReference && pending.length === 0 && !busy;
+  const underTerminalMinimum = viaTerminal && amountPaise > 0 && amountPaise < MIN_TERMINAL_PAISE;
+  const canPay = amountPaise > 0 && !overBalance && !underTerminalMinimum && !missingReference && pending.length === 0 && !busy;
 
   const generateBill = async () => {
     setError(null);
@@ -263,6 +278,8 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
       const result = await terminal.status(payment.amount_paise, payment.billing_ref_no ?? '');
       if (result.status === 'unknown') setError('The terminal still has no result. Check the charge slip and resolve it by hand.');
       else if (await saveOutcome(payment, result)) setNotice(result.status === 'approved' ? 'The payment was approved.' : 'The payment was not taken.');
+    } catch (e) {
+      setError(`Could not check the payment: ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -285,6 +302,22 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
   const reversePayment = async (reason: string, pin: string) => {
     const target = reversing;
     if (!target) return;
+    setError(null);
+    setNotice(null);
+    if (wayToReverse(target) === 'record') {
+      // Already voided on the card machine: only the record is missing, so the sheet stays open until it is saved.
+      setBusy('Recording the reversal…');
+      try {
+        await reverse.mutateAsync({ orderId, paymentId: target.id, reason, approverPin: pin || undefined });
+        setReversing(null);
+        setNotice('Payment reversed. Collect the balance again.');
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
     // The terminal's own screen takes over from here; the outcome is shown on the bill.
     setReversing(null);
     const meta = target.terminal ?? {};
@@ -350,8 +383,7 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
     }
   };
 
-  const reversible = (p: BillPayment) =>
-    nativeTerminal && p.status === 'success' && p.provider !== 'manual' && !!p.terminal?.InvoiceNumber && bill?.status !== 'voided';
+  const wayToReverse = (p: BillPayment) => reversalWay(p, nativeTerminal, !!bill && bill.status !== 'voided' && bill.refunded_paise === 0);
 
   return (
     <View style={styles.container}>
@@ -439,14 +471,17 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
                           value={money(p.amount_paise)}
                           muted={p.status === 'failed' || p.status === 'reversed'}
                         />
-                        {reversible(p) ? (
-                          <Button title="Reverse" variant="ghost" size="sm" onPress={() => setReversing(p)}
+                        {wayToReverse(p) ? (
+                          <Button title="Reverse" variant="ghost" size="sm" onPress={() => { setError(null); setReversing(p); }}
                             textStyle={{ color: colors.danger }} style={{ alignSelf: 'flex-end', paddingHorizontal: 0 }} />
                         ) : null}
                       </View>
                     ))}
                   </View>
                 ) : null}
+                {bill.refunds.map((r) => (
+                  <Row key={r.id} label={`Refunded ${r.refund_mode.toUpperCase()} · ${r.refund_number}`} value={`- ${money(r.amount_paise)}`} />
+                ))}
                 <Row label="Balance due" value={money(balance)} strong />
                 {canPrintBill ? (
                   <Button title="Print bill" variant="secondary" onPress={printBill} disabled={!!busy} />
@@ -499,8 +534,17 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
                     value={amount}
                     onChangeText={setAmount}
                     keyboardType="decimal-pad"
-                    error={overBalance ? `More than the balance of ${money(balance)}` : undefined}
+                    error={
+                      overBalance
+                        ? `More than the balance of ${money(balance)}`
+                        : underTerminalMinimum
+                          ? `The terminal takes ${money(MIN_TERMINAL_PAISE)} or more`
+                          : undefined
+                    }
                   />
+                  {!viaTerminal && mode === PaymentMode.UPI && bill ? (
+                    <UpiQrCard scope="billing" id={bill.id} amountPaise={amountPaise} disabled={overBalance} />
+                  ) : null}
                   {!viaTerminal && tender.referenceLabel ? (
                     <Input label={tender.referenceLabel} value={reference} onChangeText={setReference} autoCapitalize="characters" />
                   ) : null}
@@ -530,7 +574,13 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
                   <Text style={styles.paid}>Paid in full</Text>
                   {change > 0 ? <Text style={styles.change}>Return {money(change)} change to the guest</Text> : null}
                   <Button title="Done" size="lg" onPress={onDone} />
+                  {mayCorrect && bill.refunded_paise < bill.paid_paise ? (
+                    <Button title="Refund" variant="ghost" onPress={() => setRefunding(true)} textStyle={{ color: colors.danger }} disabled={!!busy} />
+                  ) : null}
                 </View>
+              ) : null}
+              {mayCorrect && bill.status === 'unpaid' && pending.length === 0 ? (
+                <Button title="Cancel this bill" variant="ghost" onPress={() => setVoidingBill(true)} textStyle={{ color: colors.danger }} disabled={!!busy} />
               ) : null}
             </>
           )}
@@ -538,10 +588,30 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
       </QueryState>
       <ReverseSheet
         payment={reversing}
+        way={reversing ? wayToReverse(reversing) : null}
+        subtitle={reversing ? `${reversing.payment_mode.toUpperCase()} ${money(reversing.amount_paise)} · ${reversing.reference_id ?? ''}` : ''}
         loading={!!busy}
         error={reversing ? error : null}
         onClose={() => setReversing(null)}
         onSubmit={reversePayment}
+      />
+      <VoidBillSheet
+        bill={voidingBill && bill ? bill : null}
+        onClose={() => setVoidingBill(false)}
+        onDone={() => {
+          setVoidingBill(false);
+          setError(null);
+          setNotice('Bill cancelled. The order is open again.');
+        }}
+      />
+      <RefundSheet
+        bill={refunding && bill ? bill : null}
+        onClose={() => setRefunding(false)}
+        onDone={(message) => {
+          setRefunding(false);
+          setError(null);
+          setNotice(message);
+        }}
       />
       <CustomerSheet
         visible={customerOpen}
@@ -551,48 +621,6 @@ export const BillScreen: React.FC<BillScreenProps> = ({ orderId, title, onBack, 
         busy={setCustomer.isPending}
       />
     </View>
-  );
-};
-
-const ReverseSheet: React.FC<{
-  payment: BillPayment | null;
-  loading: boolean;
-  error: string | null;
-  onClose: () => void;
-  onSubmit: (reason: string, pin: string) => void;
-}> = ({ payment, loading, error, onClose, onSubmit }) => {
-  const [reason, setReason] = useState('');
-  const [pin, setPin] = useState('');
-  useEffect(() => {
-    setReason('');
-    setPin('');
-  }, [payment]);
-  return (
-    <Modal
-      visible={payment !== null}
-      onClose={onClose}
-      title="Reverse payment"
-      subtitle={payment ? `${payment.payment_mode.toUpperCase()} ${money(payment.amount_paise)} · ${payment.reference_id ?? ''}` : ''}
-      footer={
-        <>
-          <Button title="Back" variant="secondary" onPress={onClose} />
-          <Button title="Void on terminal" variant="danger" onPress={() => onSubmit(reason.trim(), pin)} disabled={reason.trim().length < 3} loading={loading} />
-        </>
-      }
-    >
-      <Input label="Reason" value={reason} onChangeText={setReason} placeholder="e.g. charged the wrong amount" />
-      <View style={{ marginTop: spacing.md }}>
-        <Input
-          label="Manager PIN"
-          value={pin}
-          onChangeText={(v) => setPin(v.replace(/\D/g, '').slice(0, 6))}
-          keyboardType="number-pad"
-          secureTextEntry
-          helper="Same day only, before the day-end settlement."
-        />
-      </View>
-      {error ? <Text style={[styles.error, { marginTop: spacing.md }]}>{error}</Text> : null}
-    </Modal>
   );
 };
 

@@ -5,13 +5,14 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import CurrentUser, require_device, require_roles
+from app.core.auth import CurrentUser, require_device, require_roles, require_sending_device
 from app.core.database import get_db
 from app.core.enums import Role
 from app.core.redis import get_redis
 from app.models.devices import Device
-from app.modules.devices import service
+from app.modules.devices import offline_sales, service
 from app.schemas.devices import DeviceRead, DeviceUpdate, OfflineLeaseRead
+from app.schemas.offline_sales import OfflinePackRead, OfflineSaleRead, OfflineSaleResolve, OfflineSaleResult, OfflineSalesIn
 
 # Included before the staff router, which also has paths under /staff/devices (setup codes and linking).
 router = APIRouter(prefix="/staff/devices", tags=["Devices"])
@@ -32,6 +33,43 @@ async def offline_lease(
     a locked business 403 `organization_suspended` / `subscription_ended`. The lease never outlives the business's access.
     """
     return await service.issue_lease(db, redis_client, device)
+
+
+@router.get("/offline-pack", response_model=OfflinePackRead)
+async def offline_pack(device: Device = Depends(require_device), db: AsyncSession = Depends(get_db)):
+    """What the device prints on a bill it makes offline: business and branch details, the UPI ID, and its last bill number."""
+    return await offline_sales.offline_pack(db, device)
+
+
+@router.post("/offline-sales", response_model=List[OfflineSaleResult])
+async def send_offline_sales(
+    payload: OfflineSalesIn, device: Device = Depends(require_sending_device), db: AsyncSession = Depends(get_db),
+):
+    """
+    Hand over sales made offline (X-Device-Token only), at most 50 at a time. Safe to repeat: a sale already here answers with its
+    first result and `already_had`. Accepted whatever the subscription and the offline switches say by now; only a revoked device
+    is refused. `review` means kept but not billed. `unreadable` was not kept.
+    """
+    return await offline_sales.accept_sales(db, device, payload.sales)
+
+
+@router.get("/offline-sales", response_model=List[OfflineSaleRead])
+async def list_offline_sales(
+    branch_id: Optional[uuid.UUID] = None,
+    attention: bool = Query(default=True),
+    user: CurrentUser = Depends(managers),
+    db: AsyncSession = Depends(get_db),
+):
+    """The branch's offline sales a person should look at, newest first; all of them with `attention=false`."""
+    return await offline_sales.list_sales(db, user, branch_id, attention)
+
+
+@router.post("/offline-sales/{sale_id}/resolve", response_model=OfflineSaleRead)
+async def resolve_offline_sale(
+    sale_id: uuid.UUID, payload: OfflineSaleResolve, user: CurrentUser = Depends(managers), db: AsyncSession = Depends(get_db),
+):
+    """Mark an offline sale as dealt with, with a note of what was done."""
+    return await offline_sales.resolve_sale(db, user, sale_id, payload.note)
 
 
 @router.get("", response_model=List[DeviceRead])

@@ -4,6 +4,8 @@ import { Card, colors, spacing, typography, fontFace } from '@repo/shared-ui';
 import { useEntitlements, type BusinessSettings, type KitchenMode } from '@repo/api-client';
 import { StaffRole } from '@repo/shared-utils';
 import { BusinessProfileCard } from '../components/BusinessProfileCard';
+import { OfflineBillingCard } from '../components/OfflineBillingCard';
+import { UpiSettingsCard } from '../components/UpiSettingsCard';
 import { SettingsCard as ApparelSettingsCard } from './apparel/SettingsCard';
 import { SettingsCard as HardwareSettingsCard } from './hardware/SettingsCard';
 import { Icon } from '../components/Icon';
@@ -37,9 +39,12 @@ const KITCHEN: Record<KitchenMode, { icon: 'printer' | 'monitor' | 'shopping-bag
   screen: { icon: 'monitor', title: 'Kitchen screen', text: 'Orders appear on the kitchen display; the kitchen marks them ready' },
 };
 
+/** Shops with one counter and no kitchen: the only ones whose tills can bill by themselves. */
+const OFFLINE_CATEGORIES = ['grocery', 'retail'];
+
 /** The business's settings. Your own account (name, branch, signing out) is in Profile, behind the avatar. */
 export const SettingsScreen: React.FC = () => {
-  const { currentUser } = useAuthStore();
+  const { currentUser, activeBranchId, activeBranchName } = useAuthStore();
   const business = useEntitlements().data;
   const canEdit = currentUser?.role === StaffRole.OWNER || currentUser?.role === StaffRole.MANAGER;
   const kitchenType = !!business && KITCHEN_CATEGORIES.includes(business.category);
@@ -55,6 +60,24 @@ export const SettingsScreen: React.FC = () => {
       <View style={styles.block}>
         <BusinessProfileCard canEdit={canEdit} />
       </View>
+
+      {activeBranchId ? (
+        <>
+          <Text style={styles.sectionTitle}>UPI payments</Text>
+          <Text style={styles.sectionHelp}>
+            Where the money goes when a customer scans the QR at the counter{activeBranchName ? ` (${activeBranchName})` : ''}.
+          </Text>
+          <UpiSettingsCard branchId={activeBranchId} canEdit={currentUser?.role === StaffRole.OWNER} />
+        </>
+      ) : null}
+
+      {activeBranchId && canEdit && business?.modules.includes('offline_billing') && OFFLINE_CATEGORIES.includes(business.category) ? (
+        <>
+          <Text style={styles.sectionTitle}>Offline billing</Text>
+          <Text style={styles.sectionHelp}>For when the shop&apos;s internet is down.</Text>
+          <OfflineBillingCard branchId={activeBranchId} isOwner={currentUser?.role === StaffRole.OWNER} />
+        </>
+      ) : null}
 
       {business?.category === 'apparel' ? (
         <>

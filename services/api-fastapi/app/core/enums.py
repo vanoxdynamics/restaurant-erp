@@ -285,6 +285,11 @@ class Role(StrEnum):
     KITCHEN = "kitchen"
 
 
+class OfflineSaleStatus(StrEnum):
+    STORED = "stored"  # an order, bill and payment exist
+    REVIEW = "review"  # kept as sent; it could not become a bill
+
+
 class ShiftStatus(StrEnum):
     OPEN = "open"
     CLOSED = "closed"
@@ -302,6 +307,7 @@ class AuditAction(StrEnum):
     CASH_VARIANCE = "cash_variance"
     KOT_REPRINT = "kot_reprint"  # a kitchen slip was printed again
     PAYMENT_REVERSE = "payment_reverse"  # a card/UPI terminal payment was voided
+    BILL_REFUND = "bill_refund"  # money was given back on a paid restaurant bill (credit note)
     SALE_RETURN = "sale_return"  # goods came back against a shop sale (credit note)
     PRICE_OVERRIDE = "price_override"  # a shop sale line was priced below what the cashier may give alone
     CREDIT_LIMIT_OVERRIDE = "credit_limit_override"  # a sale was charged to an account beyond its credit limit

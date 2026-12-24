@@ -105,12 +105,44 @@ class BillVoidRequest(BaseModel):
     approver_pin: Optional[Pin] = None
 
 
-class UPIQRResponse(BaseModel):
-    bill_id: uuid.UUID
-    bill_number: str
+class BillRefundCreate(BaseModel):
+    """Money already given back: cash from the drawer, or a card/UPI refund made on the terminal or in the UPI app."""
+    amount: PositiveMoney
+    refund_mode: PaymentMode
+    reference_id: Optional[str] = Field(default=None, max_length=100)
+    reason: Reason
+    approver_pin: Optional[Pin] = None
+
+    @model_validator(mode="after")
+    def check_reference(self) -> "BillRefundCreate":
+        if self.refund_mode != PaymentMode.CASH and not (self.reference_id and self.reference_id.strip()):
+            raise ValueError("reference_id is required for upi and card refunds")
+        return self
+
+
+class BillRefundRead(BaseModel):
+    id: uuid.UUID
+    refund_number: str
+    refund_mode: PaymentMode
     amount: Decimal
+    reference_id: Optional[str] = None
+    reason: str
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UPIQRRead(BaseModel):
+    amount: Decimal
+    payee: str
     upi_intent_url: str
     qr_payload: str
+    # The QR itself, one string of 0 and 1 (dark) per row, so a client can draw it without a QR library.
+    qr_rows: List[str]
+
+
+class UPIQRResponse(UPIQRRead):
+    bill_id: uuid.UUID
+    bill_number: str
 
 
 class BillRead(BaseModel):
@@ -125,10 +157,12 @@ class BillRead(BaseModel):
     discount_reason: Optional[str] = None
     grand_total: Decimal
     paid_amount: Decimal
+    refunded_amount: Decimal = Decimal("0.00")
     balance_due: Decimal
     status: BillStatus
     settled_at: Optional[datetime] = None
     payments: List[PaymentRead] = []
+    refunds: List[BillRefundRead] = []
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
 

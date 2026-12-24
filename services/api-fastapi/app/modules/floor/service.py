@@ -51,12 +51,16 @@ async def create_branch(db: AsyncSession, user: CurrentUser, payload: BranchCrea
     return branch
 
 
-async def rename_branch(db: AsyncSession, user: CurrentUser, branch_id: uuid.UUID, payload: BranchUpdate) -> Branch:
-    """Rename one of the business's branches. Its code (on every bill number) stays as it was."""
+async def update_branch(db: AsyncSession, user: CurrentUser, branch_id: uuid.UUID, payload: BranchUpdate) -> Branch:
+    """Change a branch's name or UPI ID. Its code (on every bill number) stays as it was."""
     branch = await get_or_404(db, Branch, branch_id, for_update=True)
     if branch.organization_id != user.organization_id:
         raise NotFound("Branch not found")
-    branch.name = payload.name
+    if payload.name is not None:
+        branch.name = payload.name
+    for key in ("upi_vpa", "upi_payee_name"):
+        if key in payload.model_fields_set:
+            setattr(branch, key, (getattr(payload, key) or "").strip() or None)
     await commit(db)
     return branch
 

@@ -459,6 +459,8 @@ export interface ZReport {
   total_service_charges_paise: number;
   round_off_paise: number;
   payment_breakdown: PaymentBreakdown;
+  /** Given back that day, by how it was given back. Not taken off the amounts above. */
+  refunds: PaymentBreakdown;
   voided_orders_count: number;
   voided_amount_paise: number;
   total_bills_count: number;
@@ -493,6 +495,9 @@ export interface BranchSummary {
   name: string;
   code: string;
   is_active: boolean;
+  /** The UPI ID the bill's QR pays into; not set: no QR. */
+  upi_vpa?: string;
+  upi_payee_name?: string;
 }
 
 export interface MenuItemUpdate {
@@ -660,6 +665,8 @@ export interface OverviewTotals {
   guests: number;
   cancellations: number;
   cancelled_paise: number;
+  /** Given back on paid bills in the period; not taken off net sales. */
+  refunds_paise: number;
 }
 
 /** The business over a period, against the same-length period before it. */
@@ -773,6 +780,49 @@ export interface BillPayment {
   created_at: string;
 }
 
+/** Money given back on a paid bill, numbered as a credit note. */
+export interface BillRefund {
+  id: string;
+  refund_number: string;
+  refund_mode: PaymentMode;
+  amount_paise: number;
+  reference_id?: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface BillRefundInput {
+  amount_paise: number;
+  refund_mode: PaymentMode;
+  /** Card and UPI: the reference of the refund made on the terminal or in the UPI app. */
+  reference_id?: string;
+  reason: string;
+  approver_pin?: string;
+}
+
+/** A UPI payment link and its QR, drawn from `qr_rows` (one string of 0 and 1 per row, 1 is dark). */
+export interface UpiQr {
+  amount_paise: number;
+  payee: string;
+  qr_rows: string[];
+}
+
+export type PaymentScope = 'billing' | 'apparel' | 'hardware';
+
+/** A card/UPI terminal payment whose result is not known yet: the money may have been taken. */
+export interface UnfinishedPayment {
+  id: string;
+  /** The module whose endpoints finish it. */
+  scope: PaymentScope;
+  number: string;
+  payment_mode: string;
+  amount_paise: number;
+  billing_ref_no: string;
+  /** Pine Labs can be asked; otherwise it is resolved from the charge slip. */
+  can_check: boolean;
+  created_at: string;
+}
+
 export interface Bill {
   id: string;
   order_id: string;
@@ -784,9 +834,12 @@ export interface Bill {
   discount_paise: number;
   grand_total_paise: number;
   paid_paise: number;
+  /** Given back after payment; the bill stays `paid`. */
+  refunded_paise: number;
   balance_due_paise: number;
   settled_at?: string;
   payments: BillPayment[];
+  refunds: BillRefund[];
   created_at: string;
 }
 
@@ -962,6 +1015,49 @@ export interface OfflineLease {
   max_cash_paise: number;
   /** The server's clock when the lease was given, to notice a device clock that has moved. */
   server_time: string;
+}
+
+/** The shop's details a device keeps to print a bill and a UPI QR by itself. */
+export interface OfflinePackDetails {
+  business_name: string;
+  logo_data_url?: string;
+  branch_name: string;
+  branch_code: string;
+  address?: string;
+  phone?: string;
+  gstin?: string;
+  timezone: string;
+  upi_vpa?: string;
+  upi_payee_name?: string;
+  financial_year: string;
+  /** The highest number of this device's own series the server has seen this year. */
+  last_number: number;
+}
+
+/** `stored` and `review` are both kept by the server for good; `unreadable` was not kept. */
+export interface OfflineSaleResult {
+  client_sale_id: string;
+  result: 'stored' | 'review' | 'unreadable';
+  already_had: boolean;
+  issues: string[];
+}
+
+/** A sale a device made without the internet, as the server received it. */
+export interface OfflineSaleRecord {
+  id: string;
+  branch_id: string;
+  device_id: string;
+  bill_number: string;
+  sold_at: string;
+  received_at: string;
+  grand_total_paise: number;
+  /** stored: it is a paid bill like any other. review: it could not become a bill, and needs a person. */
+  status: 'stored' | 'review';
+  issues: string[];
+  lines: { name: string; variant_name?: string; quantity: number; unit: string; line_total_paise: number }[];
+  payments: { payment_mode: string; amount_paise: number; reference_id?: string }[];
+  resolved_at?: string;
+  resolution?: string;
 }
 
 export type CardMachineProvider = 'pinelabs' | 'worldline';

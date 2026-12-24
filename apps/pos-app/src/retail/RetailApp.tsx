@@ -6,6 +6,7 @@ import { useBusiness } from '../business';
 import { KitchenHome } from '../components/KitchenHome';
 import { WrongApp } from '../components/WrongApp';
 import { BillScreen } from '../screens/BillScreen';
+import { BillsScreen } from '../screens/BillsScreen';
 import { DayEndScreen } from '../screens/DayEndScreen';
 import { HardwareApp } from '../hardware/HardwareApp';
 import { KotPrinterScreen } from '../screens/KotPrinterScreen';
@@ -16,7 +17,8 @@ import { useSessionStore } from '../stores/sessionStore';
 type RetailRoute =
   | { name: 'sale' }
   | { name: 'open' }
-  | { name: 'bill'; orderId: string; title: string }
+  | { name: 'bill'; orderId: string; title: string; fromBills?: boolean }
+  | { name: 'bills' }
   | { name: 'printer' }
   | { name: 'dayend' };
 
@@ -29,6 +31,7 @@ export function RetailMain(): React.JSX.Element {
   const business = useBusiness();
   const role = useSessionStore((s) => s.user?.role);
   const sale = () => setRoute({ name: 'sale' });
+  const bills = () => setRoute({ name: 'bills' });
 
   if (!business.ready) return <View style={{ flex: 1 }} />;
   if (business.category === 'restaurant') return <WrongApp expected="restaurant" />;
@@ -40,10 +43,12 @@ export function RetailMain(): React.JSX.Element {
 
   switch (route.name) {
     case 'bill':
-      return <BillScreen orderId={route.orderId} title={route.title} onBack={sale} onDone={sale} />;
+      return <BillScreen orderId={route.orderId} title={route.title} onBack={route.fromBills ? bills : sale} onDone={route.fromBills ? bills : sale} />;
+    case 'bills':
+      return <BillsScreen onBack={sale} onOpenBill={(orderId, title) => setRoute({ name: 'bill', orderId, title, fromBills: true })} />;
     case 'open':
       return (
-        <OpenSalesScreen onBack={sale} onOpenBill={(orderId, title) => setRoute({ name: 'bill', orderId, title })} />
+        <OpenSalesScreen onBack={sale} onAllBills={bills} onOpenBill={(orderId, title) => setRoute({ name: 'bill', orderId, title })} />
       );
     case 'printer':
       return <KotPrinterScreen onBack={sale} />;

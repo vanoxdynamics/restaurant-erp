@@ -6,7 +6,8 @@
     "generate:api": "pnpm --filter @repo/api-client generate",
     "lint": "pnpm -r --parallel lint",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
-    "typecheck": "pnpm -r --parallel typecheck"
+    "typecheck": "pnpm -r --parallel typecheck",
+    "build:web": "node tools/web/build.mjs"
   },
   "devDependencies": {
     "prettier": "^3.2.5",

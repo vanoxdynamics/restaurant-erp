@@ -14,6 +14,11 @@ import { BOTTOM_BAR_CLEARANCE } from '../layout';
 const PROVIDER: Record<CardMachineProvider, string> = { pinelabs: 'Pine Labs', worldline: 'Worldline' };
 const ID_OK = /^[A-Za-z0-9_-]{1,20}$/;
 const PAGE = 100;
+const EMPTY = {
+  all: 'No card machine payments yet.',
+  pinelabs: 'No Pine Labs payments yet.',
+  worldline: 'No Worldline payments yet. They appear here once the machine is added above with its TID and Worldline reports a payment.',
+};
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
 
@@ -32,12 +37,14 @@ type Dialog = null | { kind: 'add' } | { kind: 'edit'; machine: CardMachine } | 
 
 /**
  * The branch's card machines, each linked to the one person who uses it, and the card/UPI payments taken on them. Pine Labs
- * payments belong to a bill; Worldline's are only what Worldline reported, so they are never shown as paying a bill.
+ * payments belong to a bill. Worldline's are what Worldline reported: a bill is shown only when a payment keyed in by hand has
+ * the same reference and amount.
  */
 export const PaymentsScreen: React.FC = () => {
   const branchId = useAuthStore((s) => s.activeBranchId);
   const machines = useCardMachines(branchId);
-  const transactions = useCardTransactions(branchId, PAGE);
+  const [filter, setFilter] = useState<'all' | CardMachineProvider>('all');
+  const transactions = useCardTransactions(branchId, PAGE, filter === 'all' ? undefined : filter);
   const staff = useStaffUsers(branchId);
   const change = useChangeCardMachine();
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -107,7 +114,12 @@ export const PaymentsScreen: React.FC = () => {
         <Text style={styles.title}>Card and UPI payments</Text>
         <Button title="Refresh" size="sm" variant="secondary" loading={transactions.isRefetching} onPress={() => void transactions.refetch()} />
       </View>
-      <QueryState query={transactions} isEmpty={rows.length === 0} emptyText="No card machine payments yet.">
+      <View style={styles.chips} accessibilityRole="radiogroup">
+        <Choice label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+        <Choice label="Worldline" selected={filter === 'worldline'} onPress={() => setFilter('worldline')} />
+        <Choice label="Pine Labs" selected={filter === 'pinelabs'} onPress={() => setFilter('pinelabs')} />
+      </View>
+      <QueryState query={transactions} isEmpty={rows.length === 0} emptyText={EMPTY[filter]}>
         {rows.map((t) => <TransactionCard key={`${t.source}-${t.id}`} t={t} />)}
         {rows.length === PAGE ? <Text style={styles.hint}>Showing the latest {PAGE}.</Text> : null}
       </QueryState>

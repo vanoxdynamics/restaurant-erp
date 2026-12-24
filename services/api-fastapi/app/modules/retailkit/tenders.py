@@ -32,7 +32,9 @@ from app.core.errors import Conflict, InvalidTransition, ValidationFailed
 from app.core.events import commit, queue_event
 from app.core.lookups import get_or_404
 from app.core.money import ZERO, q
+from app.models.floor import Branch
 from app.modules.billing.service import safe_terminal_details, terminal_ref
+from app.modules.billing.upi import upi_request
 from app.models.payment_columns import PaymentColumns  # noqa: F401  (re-exported for the shop modules)
 from app.modules.staff.service import get_open_shift
 
@@ -167,6 +169,14 @@ class Tenders(Generic[S, P]):
         await commit(db)
         sale = await self._reload(db, sale.id)
         return next(p for p in sale.payments if p.id == payment.id), sale, change
+
+    async def upi_request(self, db: AsyncSession, user: CurrentUser, sale_id: uuid.UUID, amount: Optional[Decimal] = None) -> Dict[str, Any]:
+        """The QR a customer scans to pay the shop's own UPI ID; the cashier then records the payment with its UTR."""
+        sale: Any = await self.load(db, sale_id)
+        require_branch_access(user, sale.branch_id)
+        if sale.status not in PAYABLE:
+            raise InvalidTransition(f"Sale is {sale.status}", details={"status": sale.status})
+        return upi_request(await get_or_404(db, Branch, sale.branch_id), sale.sale_number, sale.balance_due, amount)
 
     async def split(
         self, db: AsyncSession, user: CurrentUser, sale_id: uuid.UUID, tenders: Sequence[Tuple[str, Decimal, Optional[str]]],

@@ -37,7 +37,7 @@ export const ZReportsScreen: React.FC = () => {
     try {
       await Share.share({
         title: `End-of-day report ${selectedDate} - ${activeBranchName}`,
-        message: `End-of-day report (${selectedDate})\nBranch: ${activeBranchName}\nGross sales: ${formatPaiseToRupees(zReport.gross_sales_paise)}\nNet sales: ${formatPaiseToRupees(zReport.net_sales_paise)}\nGST (CGST + SGST): ${formatPaiseToRupees(zReport.total_tax_paise)}\nBills paid: ${zReport.total_bills_count}\nPayment methods:\n• UPI: ${formatPaiseToRupees(zReport.payment_breakdown.upi_paise)}\n• Card: ${formatPaiseToRupees(zReport.payment_breakdown.card_paise)}\n• Cash: ${formatPaiseToRupees(zReport.payment_breakdown.cash_paise)}`,
+        message: `End-of-day report (${selectedDate})\nBranch: ${activeBranchName}\nGross sales: ${formatPaiseToRupees(zReport.gross_sales_paise)}\nNet sales: ${formatPaiseToRupees(zReport.net_sales_paise)}\nGST (CGST + SGST): ${formatPaiseToRupees(zReport.total_tax_paise)}\nBills paid: ${zReport.total_bills_count}${zReport.refunds.total_paise ? `\nRefunds: ${formatPaiseToRupees(zReport.refunds.total_paise)} (cash ${formatPaiseToRupees(zReport.refunds.cash_paise)})` : ''}\nPayment methods:\n• UPI: ${formatPaiseToRupees(zReport.payment_breakdown.upi_paise)}\n• Card: ${formatPaiseToRupees(zReport.payment_breakdown.card_paise)}\n• Cash: ${formatPaiseToRupees(zReport.payment_breakdown.cash_paise)}`,
       });
     } catch (e) {
       console.warn(e);
@@ -141,6 +141,13 @@ export const ZReportsScreen: React.FC = () => {
             {formatPaiseToRupees(zReport?.average_bill_value_paise ?? 0)}
           </Text>
         </View>
+
+        {zReport && zReport.refunds.total_paise > 0 ? (
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Refunds given (cash {formatPaiseToRupees(zReport.refunds.cash_paise)})</Text>
+            <Text style={[styles.summaryValue, { color: colors.danger }]}>-{formatPaiseToRupees(zReport.refunds.total_paise)}</Text>
+          </View>
+        ) : null}
 
         <View style={[styles.summaryRow, { borderBottomWidth: 0 }]}>
           <Text style={styles.summaryLabel}>Cancelled orders</Text>

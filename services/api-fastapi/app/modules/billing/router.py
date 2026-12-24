@@ -1,5 +1,6 @@
 import uuid
 from datetime import date
+from decimal import Decimal
 from typing import Optional
 
 from enum import StrEnum
@@ -23,6 +24,7 @@ from app.modules.kots.slip import COLUMNS
 from app.schemas.billing import (
     BillCreate,
     BillRead,
+    BillRefundCreate,
     BillVoidRequest,
     PaymentCreate,
     PaymentRead,
@@ -143,11 +145,35 @@ async def process_split_payment(
 @router.get("/bills/{bill_id}/upi-qr", response_model=UPIQRResponse)
 async def generate_upi_qr(
     bill_id: uuid.UUID,
+    amount: Optional[Decimal] = Query(default=None, gt=0, max_digits=10, decimal_places=2),
     user: CurrentUser = Depends(qr_roles),
     db: AsyncSession = Depends(get_db),
 ):
-    """Generate a UPI intent string for the remaining balance (the client renders the QR)."""
-    return await service.upi_payment_request(db, user, bill_id)
+    """A UPI payment link and its QR for the remaining balance, or `amount` of it. Nothing is recorded as paid."""
+    return await service.upi_payment_request(db, user, bill_id, amount)
+
+
+@router.post("/bills/{bill_id}/refunds", response_model=BillRead, status_code=status.HTTP_201_CREATED)
+async def refund_bill(
+    bill_id: uuid.UUID,
+    payload: BillRefundCreate,
+    background: BackgroundTasks,
+    user: CurrentUser = Depends(void_roles),
+    guard: IdempotencyGuard = Depends(idempotent("bill-refunds")),
+    db: AsyncSession = Depends(get_db),
+    redis_client: aioredis.Redis = Depends(get_redis),
+):
+    """Record money given back on a paid bill (manager approval required). Requires X-Idempotency-Key."""
+    # A mistyped PIN and the right one are the same attempt; the PIN is not kept with the request.
+    cached = await guard.begin({"bill_id": str(bill_id), **payload.model_dump(mode="json", exclude={"approver_pin"})})
+    if cached:
+        return cached.as_response()
+    try:
+        bill = await service.refund_bill(db, user, bill_id, payload, guard.key, background, redis_client)
+    except Exception:
+        await guard.release()
+        raise
+    return await guard.complete(status.HTTP_201_CREATED, BillRead.model_validate(bill))
 
 
 @router.post("/bills/{bill_id}/void", response_model=BillRead)

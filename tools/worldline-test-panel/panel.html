@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worldline test panel</title>
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1b2430; background: #f4f6f8; }
+  main { max-width: 1000px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  p { margin: 0 0 12px; }
+  .muted { color: #586575; font-size: 13px; }
+  section { background: #fff; border: 1px solid #d9dfe6; border-radius: 8px; padding: 16px; margin-top: 16px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+  input { font: inherit; padding: 8px 10px; border: 1px solid #aab4c0; border-radius: 6px; width: 210px; }
+  button { font: inherit; padding: 8px 14px; border: 1px solid #1f5fbf; border-radius: 6px; background: #1f5fbf; color: #fff; cursor: pointer; }
+  button.plain { background: #fff; color: #1f5fbf; }
+  #state { font-size: 18px; font-weight: 600; padding: 12px 14px; border-radius: 6px; background: #eef1f5; }
+  #state.ok { background: #dff3e4; color: #14532d; }
+  #state.bad { background: #fde8e6; color: #7f1d1d; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e5e9ee; white-space: nowrap; }
+  th { font-size: 12px; color: #586575; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tag { font-size: 12px; font-weight: 600; background: #fff1cc; color: #6b4a00; border-radius: 4px; padding: 1px 6px; }
+  code { font-size: 13px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Worldline test panel</h1>
+  <p class="muted">Separate from the app. Shows payments Worldline sends to this panel from now on.</p>
+
+  <section>
+    <form id="machine">
+      <label>MID (merchant ID)<input id="mid" required maxlength="30" pattern="[A-Za-z0-9_\-]+" autocomplete="off"></label>
+      <label>TID / PID (terminal ID)<input id="tid" required maxlength="30" pattern="[A-Za-z0-9_\-]+" autocomplete="off"></label>
+      <button>Watch this machine</button>
+      <button type="button" class="plain" id="sample">Add a sample payment</button>
+    </form>
+    <p class="muted" style="margin:10px 0 0">Both are printed on the charge slip. A sample only checks this page; it never counts as received.</p>
+  </section>
+
+  <section>
+    <div id="state" role="status">Enter the MID and TID to start.</div>
+    <div class="scroll" style="margin-top:12px"><table id="mine" hidden></table></div>
+  </section>
+
+  <section>
+    <h2>Other messages</h2>
+    <p class="muted">Anything that arrived but does not match this MID and TID, or could not be read.</p>
+    <div class="scroll"><table id="other"></table></div>
+  </section>
+
+  <section>
+    <h2>Address for Worldline</h2>
+    <p class="muted">Put this after your public tunnel address. Keep it secret: anyone who has it can post here.</p>
+    <code id="path"></code>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const same = (a, b) => a.trim().toUpperCase() === b.trim().toUpperCase();
+let machine = JSON.parse(localStorage.getItem('machine') || 'null');
+if (machine) { $('mid').value = machine.mid; $('tid').value = machine.tid; }
+
+const KIND = { encrypted: 'Encrypted UPI message: arrived, but cannot be read here', unreadable: 'Could not be read' };
+const COLUMNS = [
+  ['Received', (r) => new Date(r.at).toLocaleString('en-IN')], ['Amount', (r) => r.amount && '₹' + r.amount], ['Status', (r) => r.status || KIND[r.kind]],
+  ['Type', (r) => [r.txn_type, r.card_scheme].filter(Boolean).join(' ')], ['RRN', (r) => r.rrn], ['TID', (r) => r.tid], ['MID', (r) => r.mid],
+  ['Card', (r) => r.masked_card_number], ['Machine time', (r) => `${r.txn_date} ${r.txn_time}`.trim()],
+];
+
+function fill(table, rows, empty) {
+  table.replaceChildren();
+  const head = table.insertRow();
+  for (const [name] of COLUMNS) { const th = document.createElement('th'); th.textContent = name; head.append(th); }
+  if (!rows.length) { const c = table.insertRow().insertCell(); c.colSpan = COLUMNS.length; c.textContent = empty; }
+  for (const r of rows) {
+    const tr = table.insertRow();
+    for (const [name, read] of COLUMNS) {
+      const td = tr.insertCell();
+      td.textContent = read(r) || '-';
+      if (name === 'Amount') td.className = 'num';
+      if (name === 'Status' && r.sample) { const s = document.createElement('span'); s.className = 'tag'; s.textContent = 'Sample'; td.append(' ', s); }
+    }
+  }
+}
+
+function say(text, kind) { if ($('state').textContent !== text) $('state').textContent = text; $('state').className = kind || ''; }
+
+async function refresh() {
+  let data;
+  try { data = await (await fetch('/api/received')).json(); } catch { return say('The panel program has stopped. Start panel.py again.', 'bad'); }
+  $('path').textContent = data.path;
+  // Worldline may leave the MID out, so a matching TID with no MID still counts.
+  const isMine = (r) => machine && r.kind === 'payment' && same(r.tid, machine.tid) && (!r.mid || same(r.mid, machine.mid));
+  const mine = data.items.filter(isMine), real = mine.filter((r) => !r.sample);
+  fill($('other'), data.items.filter((r) => !isMine(r)), 'Nothing else has arrived.');
+  $('mine').hidden = !machine;
+  if (!machine) return;
+  fill($('mine'), mine, 'No payments yet.');
+  if (real.length) say(`Receiving. ${real.length} payment message${real.length > 1 ? 's' : ''} received from this machine.`, 'ok');
+  else say('Nothing received from this machine yet. Take a small card payment on it and watch here.');
+}
+
+$('machine').addEventListener('submit', (e) => {
+  e.preventDefault();
+  machine = { mid: $('mid').value.trim(), tid: $('tid').value.trim() };
+  localStorage.setItem('machine', JSON.stringify(machine));
+  refresh();
+});
+$('sample').addEventListener('click', async () => {
+  if (!$('machine').reportValidity()) return;
+  $('machine').requestSubmit();
+  await fetch('/api/sample', { method: 'POST', body: JSON.stringify({ mid: $('mid').value, tid: $('tid').value }) });
+  refresh();
+});
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

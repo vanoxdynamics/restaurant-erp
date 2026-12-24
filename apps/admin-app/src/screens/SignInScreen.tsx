@@ -3,9 +3,11 @@ import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-na
 import { AccessLockScreen, Button, colors, Input, radii, spacing, typography, fontFace } from '@repo/shared-ui';
 import { AccessBlockedError, ApiError } from '@repo/api-client';
 import { useAuthStore } from '../stores/authStore';
+import { useEntryStore } from '../../../pos-app/src/entry';
 
 export const SignInScreen: React.FC = () => {
   const login = useAuthStore((s) => s.login);
+  const setMode = useEntryStore((s) => s.setMode);
   const { blocked, blockedUsername, dismissBlocked } = useAuthStore();
   // After a lock in the middle of a session the name is known; only the password has to be typed again.
   const [username, setUsername] = useState(blockedUsername);
@@ -78,7 +80,7 @@ export const SignInScreen: React.FC = () => {
           <Text style={styles.logoText}>R</Text>
         </View>
         <Text style={styles.title}>Vanox ERP</Text>
-        <Text style={styles.subtitle}>Sign in with your manager account</Text>
+        <Text style={styles.subtitle}>Owners and managers sign in here</Text>
 
         <Input
           label="Username"
@@ -108,6 +110,9 @@ export const SignInScreen: React.FC = () => {
         ) : null}
 
         <Button title="Sign in" size="lg" onPress={handleSubmit} loading={submitting} disabled={!canSubmit} />
+        <View style={{ marginTop: spacing.md }}>
+          <Button title="Staff? Sign in with your PIN" variant="secondary" onPress={() => setMode('staff')} />
+        </View>
       </View>
     </KeyboardAvoidingView>
   );

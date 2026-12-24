@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Badge, BadgeProps, Button, colors, fonts, Input, Modal, radii, spacing, typography } from '@repo/shared-ui';
+import { Badge, BadgeProps, Button, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
-import { ApiError, newIdempotencyKey, PrintablePage, TerminalOutcome, toPaise, toRupees } from '@repo/api-client';
+import { ApiError, newIdempotencyKey, PaymentScope, PrintablePage, TerminalOutcome, toPaise, toRupees } from '@repo/api-client';
 import { Choice } from '../components/Choice';
+import { ReverseSheet } from '../components/ReverseSheet';
+import { UpiQrCard } from '../components/UpiQrCard';
 import { printerKind } from '../device';
 import { TransactionResult } from '../devices/pinelabs';
 import { hasLinePrinter, hasTerminalPayments, terminal } from '../devices/terminal';
 import { printHtml } from '../printing/printHtml';
 import { chargeThroughCloud, type CloudCalls, useCloudEnabled } from './cloudCharge';
+import { reversalWay } from './reversal';
 import { usePrinterSettings } from '../stores/printerStore';
 
 /**
@@ -49,6 +52,8 @@ export interface TenderInput {
 }
 
 export interface TenderApi {
+  /** Whose UPI QR endpoint shows the code for this sale. */
+  upiScope: PaymentScope;
   record(input: TenderInput & { idempotencyKey: string }): Promise<{ changePaise: number }>;
   split(tenders: TenderInput[], idempotencyKey: string): Promise<void>;
   startTerminal(input: { mode: 'card' | 'upi'; amountPaise: number; idempotencyKey: string }): Promise<TenderPayment>;
@@ -280,6 +285,8 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
       const result = await terminal.status(payment.amount_paise, payment.billing_ref_no ?? '');
       if (result.status === 'unknown') setError('The terminal still has no result. Check the charge slip and resolve it by hand.');
       else if (await saveOutcome(payment, result)) setNotice(result.status === 'approved' ? 'The payment was approved.' : 'The payment was not taken.');
+    } catch (e) {
+      setError(`Could not check the payment: ${errorText(e)}`);
     } finally {
       setBusy(null);
     }
@@ -313,6 +320,15 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
   const reversePayment = async (reason: string, pin: string) => {
     const target = reversing;
     if (!target) return;
+    if (wayToReverse(target) === 'record') {
+      // Already voided on the card machine: only the record is missing, so the sheet stays open until it is saved.
+      await run('Recording the reversal…', async () => {
+        await api.reverse(target.id, { reason, approverPin: pin || undefined });
+        setReversing(null);
+        setNotice('Payment reversed. Collect the balance again.');
+      });
+      return;
+    }
     setReversing(null);
     const meta = target.terminal ?? {};
     const payMode = target.payment_mode === 'upi' ? 'upi' : 'card';
@@ -346,8 +362,7 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
     }
   });
 
-  const reversible = (p: TenderPayment) =>
-    nativeTerminal && p.status === 'success' && p.provider !== 'manual' && !!p.terminal?.InvoiceNumber && sale.status !== 'voided';
+  const wayToReverse = (p: TenderPayment) => reversalWay(p, nativeTerminal, sale.status !== 'voided' && sale.status !== 'refunded');
 
   return (
     <View style={styles.stack}>
@@ -373,8 +388,8 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
                   value={money(p.amount_paise)}
                   muted={p.status === 'failed' || p.status === 'reversed'}
                 />
-                {reversible(p) ? (
-                  <Button title="Reverse" variant="ghost" size="sm" onPress={() => setReversing(p)}
+                {wayToReverse(p) ? (
+                  <Button title="Reverse" variant="ghost" size="sm" onPress={() => { setError(null); setReversing(p); }}
                     textStyle={{ color: colors.danger }} style={{ alignSelf: 'flex-end', paddingHorizontal: 0 }} />
                 ) : null}
               </View>
@@ -464,6 +479,9 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
                       : undefined
                 }
               />
+              {!viaTerminal && mode === 'upi' ? (
+                <UpiQrCard scope={api.upiScope} id={sale.id} amountPaise={amountPaise} disabled={overBalance} />
+              ) : null}
               {!viaTerminal && tender?.referenceLabel ? (
                 <Input label={tender.referenceLabel} value={reference} onChangeText={setReference} autoCapitalize="characters" />
               ) : null}
@@ -493,51 +511,10 @@ export const PayPanel: React.FC<PayPanelProps> = ({ sale, api, summary, extraTen
         </View>
       ) : null}
 
-      <ReverseSheet payment={reversing} loading={!!busy} error={reversing ? error : null} onClose={() => setReversing(null)}
+      <ReverseSheet payment={reversing} way={reversing ? wayToReverse(reversing) : null}
+        subtitle={reversing ? `${modeLabel(reversing.payment_mode)} ${money(reversing.amount_paise)} · ${reversing.reference_id ?? ''}` : ''} loading={!!busy} error={reversing ? error : null} onClose={() => setReversing(null)}
         onSubmit={reversePayment} />
     </View>
-  );
-};
-
-const ReverseSheet: React.FC<{
-  payment: TenderPayment | null;
-  loading: boolean;
-  error: string | null;
-  onClose: () => void;
-  onSubmit: (reason: string, pin: string) => void;
-}> = ({ payment, loading, error, onClose, onSubmit }) => {
-  const [reason, setReason] = useState('');
-  const [pin, setPin] = useState('');
-  useEffect(() => {
-    setReason('');
-    setPin('');
-  }, [payment]);
-  return (
-    <Modal
-      visible={payment !== null}
-      onClose={onClose}
-      title="Reverse payment"
-      subtitle={payment ? `${modeLabel(payment.payment_mode)} ${money(payment.amount_paise)} · ${payment.reference_id ?? ''}` : ''}
-      footer={
-        <>
-          <Button title="Back" variant="secondary" onPress={onClose} />
-          <Button title="Void on terminal" variant="danger" onPress={() => onSubmit(reason.trim(), pin)} disabled={reason.trim().length < 3} loading={loading} />
-        </>
-      }
-    >
-      <Input label="Reason" value={reason} onChangeText={setReason} placeholder="e.g. charged the wrong amount" />
-      <View style={{ marginTop: spacing.md }}>
-        <Input
-          label="Manager PIN"
-          value={pin}
-          onChangeText={(v) => setPin(v.replace(/\D/g, '').slice(0, 6))}
-          keyboardType="number-pad"
-          secureTextEntry
-          helper="Same day only, before the day-end settlement."
-        />
-      </View>
-      {error ? <Text style={[styles.error, { marginTop: spacing.md }]}>{error}</Text> : null}
-    </Modal>
   );
 };
 

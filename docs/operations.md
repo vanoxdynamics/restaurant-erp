@@ -28,7 +28,8 @@ Audience: the people who run the platform console and the API behind it. Command
 - `client_max_body_size 256k;` at the proxy (the API enforces `PLATFORM_MAX_BODY_BYTES` too).
 
 **Scheduled jobs** (one of each is enough; several are safe).
-- `python -m app.cli run-billing --loop` (or a cron/CronJob every hour): renewal invoices, reminders, past-due and grace.
+- `python -m app.cli run-billing --loop` (or a cron/CronJob every hour): renewal invoices, reminders, past-due and grace. With `--loop`
+  it also finishes card/UPI payments the till got no answer for, every minute; a cron run does not, so prefer `--loop`.
 - `python -m app.cli verify-audit` **daily**; exit status 1 and a critical alert mean the audit log was altered. Store the printed
   head hash somewhere the application cannot write to, so deleting the newest entries is detectable too.
 - `python -m app.cli dispatch-alerts` every 5 minutes, to retry alert webhooks that failed.

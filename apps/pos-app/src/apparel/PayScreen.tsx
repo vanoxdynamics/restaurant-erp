@@ -82,6 +82,7 @@ export const PayScreen: React.FC<PayScreenProps> = ({ saleId, credit, onBack, on
   };
 
   const api: TenderApi = useMemo(() => ({
+    upiScope: 'apparel',
     record: ({ mode, amountPaise, reference, idempotencyKey }) =>
       refreshed(apparelSalesApi.pay(saleId, { mode, amountPaise, reference }, idempotencyKey)),
     split: (tenders, key) => refreshed(apparelSalesApi.split(saleId, tenders, key)),

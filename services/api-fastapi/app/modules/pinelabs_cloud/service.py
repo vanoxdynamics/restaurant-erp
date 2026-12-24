@@ -41,6 +41,9 @@ class Adapter:
     complete: Callable[[str, Optional[str], Dict[str, Any], str], Awaitable[Tuple[Any, Any]]]
 
 
+MAY_BE_ON_TERMINAL = ("The amount may be on the terminal. Look at the terminal: if it is waiting there, cancel it on the terminal. "
+                      "Then resolve this payment from the charge slip.")
+
 Result = Tuple[Any, Any, str, str]  # payment, sale, state (pending|approved|declined|unknown), message
 
 
@@ -87,6 +90,11 @@ async def _remember(db: AsyncSession, adapter: Adapter, payment: Any, cloud: Dic
     return await adapter.load()
 
 
+async def _forget(db: AsyncSession, payment: Any) -> None:
+    payment.provider_meta = {k: v for k, v in (payment.provider_meta or {}).items() if k != "cloud"}
+    await commit(db)
+
+
 async def send(db: AsyncSession, adapter: Adapter, user: CurrentUser) -> Result:
     """Send the pending payment to the signed-in person's terminal. Sending twice is safe: the second call only checks."""
     payment, sale = await adapter.load()
@@ -103,22 +111,30 @@ async def send(db: AsyncSession, adapter: Adapter, user: CurrentUser) -> Result:
     if not on["client_id"]:
         machine = await machines.pinelabs_machine(db, user, sale.branch_id)
         on = {"store_id": machine.store_id, "client_id": machine.client_id}
+        # Written down before the amount leaves this server: if we stop before the answer, the payment still says it may be on
+        # a terminal, so it can never be cancelled as "never sent".
+        payment, sale = await _remember(db, adapter, payment, on)
+        done = _settled(payment, sale)
+        if done:
+            return done
+        cloud = _cloud(payment)  # saving let go of the lock: someone else may have sent it meanwhile
+        if cloud.get("reference_id"):
+            return await _poll(adapter, payment, sale, cloud)
     try:
         number = (payment.provider_meta or {}).get("billing_ref_no") or str(payment.id)[:10]
         data = await pinelabs.upload_transaction(number, payment.amount,
                                                  payment_mode=pinelabs.allowed_payment_mode(payment.payment_mode), **on)
     except pinelabs.PineLabsNotConfigured as exc:
+        await _forget(db, payment)  # nothing was sent
         raise ValidationFailed(str(exc), code="pinelabs_cloud_not_configured") from exc
     except pinelabs.PineLabsError as exc:
         # We do not know whether Pine Labs received it: leave the payment pending for the cashier to check.
-        payment, sale = await _remember(db, adapter, payment, on)
-        return payment, sale, "unknown", f"{exc}. Check the terminal before sending again."
+        return payment, sale, "unknown", f"{exc}. {MAY_BE_ON_TERMINAL}"
     reference = readings.upload_reference(data)
     if reference is None:
         message = readings.message_of(data) or "Pine Labs refused the payment"
         if readings.upload_may_be_on_terminal(data):
-            payment, sale = await _remember(db, adapter, payment, on)
-            return payment, sale, "unknown", f"{message}. It may already be on the terminal: check before sending again."
+            return payment, sale, "unknown", f"{message}. {MAY_BE_ON_TERMINAL}"
         payment, sale = await adapter.complete("declined", None, {"ResponseMsg": message[:100]}, message)
         return payment, sale, "declined", message
     payment, sale = await _remember(db, adapter, payment, {"reference_id": reference, **on})
@@ -134,7 +150,8 @@ async def check(db: AsyncSession, adapter: Adapter) -> Result:
         return done
     cloud = _cloud(payment)
     if not cloud.get("reference_id"):
-        return payment, sale, "unknown", "This payment was not sent to the terminal. Send it again, or resolve it from the charge slip."
+        return payment, sale, "unknown", MAY_BE_ON_TERMINAL if cloud.get("client_id") else (
+            "This payment was not sent to the terminal. Mark it as not charged to collect again.")
     return await _poll(adapter, payment, sale, cloud)
 
 
@@ -146,6 +163,10 @@ async def cancel(db: AsyncSession, adapter: Adapter) -> Result:
     if done:
         return done
     cloud = _cloud(payment)
+    if cloud.get("client_id") and not cloud.get("reference_id"):
+        # It was sent but Pine Labs' answer never came: it may be waiting on the terminal, and without a reference it cannot be
+        # cancelled from here. Calling it declined would let the customer be charged twice.
+        return payment, sale, "unknown", MAY_BE_ON_TERMINAL
     if not cloud.get("reference_id"):
         payment, sale = await adapter.complete("declined", None, {}, "Cancelled before it was sent to the terminal")
         return payment, sale, "declined", "Cancelled"

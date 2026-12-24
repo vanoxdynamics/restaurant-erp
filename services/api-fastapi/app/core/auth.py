@@ -254,6 +254,21 @@ async def require_device(
     return device
 
 
+async def require_sending_device(
+    x_device_token: Optional[str] = Header(default=None), db: AsyncSession = Depends(get_db),
+) -> Device:
+    """
+    The linked device handing over sales it made offline. Unlike `require_device` it gets through while its business is locked:
+    those sales are made and paid, and refusing them would lose them. A revoked device is still refused.
+    """
+    device = await load_device(db, x_device_token)
+    branch = await db.get(Branch, device.branch_id)
+    if branch is None:
+        raise _device_not_linked()
+    await scope_session(db, branch.organization_id)
+    return device
+
+
 async def require_print_station(
     request: Request,
     x_device_token: Optional[str] = Header(default=None),

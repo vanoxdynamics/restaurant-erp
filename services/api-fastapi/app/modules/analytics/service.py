@@ -26,7 +26,7 @@ from app.core.lookups import get_or_404
 from app.core.money import ZERO, q
 from app.core.pagination import PageParams
 from app.models.audit import AuditLog, DailyReport
-from app.models.billing import Bill, Payment
+from app.models.billing import Bill, BillRefund, Payment
 from app.models.floor import Branch, DiningTable, Floor
 from app.models.catalog import Category, MenuItem
 from app.models.kots import KOT
@@ -132,6 +132,11 @@ async def z_report(db: AsyncSession, branch_id: uuid.UUID, report_date: Optional
         .group_by(Payment.payment_mode)
     )).all())
 
+    refunds: Dict[str, Decimal] = dict((await db.execute(
+        select(BillRefund.refund_mode, func.sum(BillRefund.amount))
+        .where(BillRefund.branch_id == branch_id, BillRefund.business_date == report_date).group_by(BillRefund.refund_mode)
+    )).all())
+
     voided_orders = await db.scalar(select(func.count(Order.id)).where(
         Order.branch_id == branch_id, Order.business_date == report_date, Order.status == OrderStatus.CANCELLED.value,
     ))
@@ -150,6 +155,10 @@ async def z_report(db: AsyncSession, branch_id: uuid.UUID, report_date: Optional
         cash_collected=q(Decimal(tenders.get(PaymentMode.CASH.value, 0))),
         card_collected=q(Decimal(tenders.get(PaymentMode.CARD.value, 0))),
         upi_collected=q(Decimal(tenders.get(PaymentMode.UPI.value, 0))),
+        cash_refunded=q(Decimal(refunds.get(PaymentMode.CASH.value, 0))),
+        card_refunded=q(Decimal(refunds.get(PaymentMode.CARD.value, 0))),
+        upi_refunded=q(Decimal(refunds.get(PaymentMode.UPI.value, 0))),
+        total_refunds=q(sum((Decimal(v) for v in refunds.values()), ZERO)),
         voided_orders_count=voided_orders or 0,
         voided_bills_count=voided_bills or 0,
         total_bills_count=bill_count,

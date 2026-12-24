@@ -8,7 +8,7 @@ from app.core.auth import CurrentUser, require_roles, resolve_branch_id
 from app.core.database import get_db
 from app.core.enums import Role
 from app.modules.card_machines import service
-from app.schemas.card_machines import CardMachineCreate, CardMachineRead, CardMachineUpdate, CardTransactions
+from app.schemas.card_machines import CardMachineCreate, CardMachineRead, CardMachineUpdate, CardTransactions, Provider
 
 router = APIRouter(tags=["Card machines"])
 
@@ -39,7 +39,8 @@ async def remove_machine(machine_id: uuid.UUID, user: CurrentUser = Depends(mana
 
 
 @router.get("/card-transactions", response_model=CardTransactions)
-async def list_transactions(branch_id: Optional[uuid.UUID] = None, limit: int = Query(default=100, ge=1, le=200),
+async def list_transactions(branch_id: Optional[uuid.UUID] = None, provider: Optional[Provider] = None,
+                            limit: int = Query(default=100, ge=1, le=200),
                             user: CurrentUser = Depends(managers), db: AsyncSession = Depends(get_db)):
-    """Card/UPI payments of a branch from Pine Labs and Worldline together, newest first."""
-    return CardTransactions(items=await service.list_transactions(db, resolve_branch_id(user, branch_id), limit))
+    """Card/UPI payments of a branch from Pine Labs and Worldline together, or one `provider`'s only, newest first."""
+    return CardTransactions(items=await service.list_transactions(db, resolve_branch_id(user, branch_id), limit, provider))

@@ -207,6 +207,9 @@ export const InsightsScreen: React.FC = () => {
               </View>
               <StatCard title="Cancelled and voided" value={`${data.totals.cancellations}`}
                 subtitle={`${money(data.totals.cancelled_paise)} taken off ${isFoodBusiness(entitlements.data?.category) ? 'orders and bills' : 'bills'}`} style={styles.block} />
+              {data.totals.refunds_paise > 0 ? (
+                <StatCard title="Refunds given" value={money(data.totals.refunds_paise)} subtitle="Not taken off the sales above" style={styles.block} />
+              ) : null}
 
               {data.totals.bills === 0 ? (
                 <Card style={styles.block}><Text style={styles.empty}>No paid bills in this period yet.</Text></Card>

@@ -114,8 +114,16 @@ class BranchCreate(BranchBase):
 
 
 class BranchUpdate(BaseModel):
-    """What an owner may change on a branch from the admin app: its name (shown in the apps and printed on bills)."""
-    name: Name100
+    """What an owner may change on a branch from the admin app. Only the fields sent change; an empty UPI ID switches the QR off."""
+    name: Optional[Name100] = None  # shown in the apps and printed on bills
+    upi_vpa: Optional[str] = Field(default=None, max_length=100, pattern=r"^([\w.\-]+@[\w.\-]+)?$")  # money from the bill's QR goes here
+    upi_payee_name: Optional[str] = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def something_to_change(self) -> "BranchUpdate":
+        if not self.model_fields_set or ("name" in self.model_fields_set and self.name is None):
+            raise ValueError("Give the branch a name, or a UPI ID to change")
+        return self
 
 
 class BranchRead(BranchBase):

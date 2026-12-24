@@ -87,11 +87,22 @@ workers through Redis pub/sub and are only published after the database commit.
   10-character `billing_ref_no`; `POST /billing/payments/{id}/complete` records the terminal's answer (approved or declined; safe
   to repeat); `POST /billing/payments/{id}/reverse` voids it the same day (manager approval; `check_only: true` validates first).
   While a payment is pending, other tenders and voiding the bill are refused (`409 terminal_payment_pending`).
+  `GET /billing/unfinished-payments` lists the branch's pending ones across restaurant bills and shop sales; the billing worker
+  also asks Pine Labs about them every minute and records final answers.
   Details: [pos-devices/02-pinelabs-integration.md](pos-devices/02-pinelabs-integration.md).
+- **Refunds.** `POST /billing/bills/{id}/refunds` (manager approval, `X-Idempotency-Key`) records money given back on a paid bill:
+  `amount`, `refund_mode` (`cash`, `card`, `upi`; the last two need `reference_id`), `reason`. It moves no money itself. The bill stays
+  `paid` with `refunded_amount`; the refund gets a credit note number and counts on the day it is made (Z-report `*_refunded`, and
+  cash leaves that day's drawer). Errors: `409 not_refundable`, `422 refund_too_large`. A refunded bill's payments can no longer be
+  reversed (`409 bill_refunded`).
+- **UPI QR.** `GET /billing/bills/{id}/upi-qr`, `/apparel/sales/{id}/upi-qr`, `/hardware/sales/{id}/upi-qr` (optional `amount`) return a
+  payment link to the branch's UPI ID and the code as `qr_rows`. Nothing is recorded: the cashier enters the UTR. Owners set the ID
+  with `PATCH /floor/branches/{id}` (`upi_vpa`, `upi_payee_name`; an empty ID switches it off).
 - **Card machines.** `/card-machines` (owners, managers) registers a branch's Pine Labs machines (client ID, store ID) and Worldline
   machines (TID, optional MID), each linked to at most one person. A Pine Labs cloud payment goes to the signed-in person's machine,
   else to the branch's only unlinked one, else (no machine registered in the branch) to the server's `PINELABS_*` machine; otherwise
-  `card_machine_not_linked`. A Worldline report is filed under the machine's branch and person. `GET /card-transactions` lists both.
+  `card_machine_not_linked`. A Worldline report is filed under the machine's branch and person. `GET /card-transactions` lists both;
+  a Worldline report shows the bill whose hand-keyed payment has its reference and amount.
 
 ## Business categories and shops
 
@@ -356,11 +367,11 @@ with the branch name under it; the HTML bill shows the logo at the top in black 
 /billing/bills/{id}/receipt` returns `logo_data_url` for printers that can print images. The text rows for line printers (the
 Pine Labs device) do not include the logo yet.
 
-## Devices and offline groundwork
+## Devices and offline billing
 
-Phase 1 of offline billing ([pos-devices/05-offline-billing-plan.md](pos-devices/05-offline-billing-plan.md), build spec
-[06](pos-devices/06-offline-phase-1-spec.md)): the groundwork only. **Nothing bills offline yet**, and with no switch turned on
-every existing endpoint answers as before (the only new field on an existing response is `OrderRead.client_sale_id`).
+The web till can bill quick sales in grocery and general shops without the internet and send them later. The plan is in
+[05](pos-devices/05-offline-billing-plan.md), the first phase's build spec in [06](pos-devices/06-offline-phase-1-spec.md), and
+switching it on in [hosting-web.md](hosting-web.md), section 5. With no switch turned on every existing endpoint answers as before (the only new field on an existing response is `OrderRead.client_sale_id`).
 
 - **Module `offline_billing`** (depends on `pos`; the internal all-modules plan has it, other plans do not). It is switch 1 of
   three: the business's own switch and the device's switch must also be on before a device gets a lease.
@@ -396,6 +407,19 @@ every existing endpoint answers as before (the only new field on an existing res
   `device_id`, `branch_id`, `series_letter`, `issued_at`, `expires_at`, `max_sales`, `max_cash` and `server_time`. Each call gives
   a fresh lease and nothing is stored. A lease is never accepted as a login or as a device token.
 - `POST /staff/auth/pin` needs the device token too, so a revoked device can no longer sign anyone in.
+- **The offline pack.** `GET /staff/devices/offline-pack` (`X-Device-Token` only): what the device prints on its own bills
+  (business, branch, GSTIN, logo, UPI ID), the `financial_year` and the `last_number` of its bill series.
+- **Sending offline sales.** `POST /staff/devices/offline-sales` (`X-Device-Token` only) takes `{"sales": [...]}`, 1 to 50, and
+  answers one result per sale. Safe to repeat: a `client_sale_id` already received returns its first result with `already_had:
+  true`. Sales are accepted whatever the subscription and the switches say by now; only a revoked device is refused.
+  - `stored`: billed, paid and deducted from stock, on the day it was sold. The printed amount is kept as it is. `issues` may hold
+    `amounts_differ`, `price_changed`, `outside_permission`, `after_closing`, `clock_wrong` or `cashier_unknown`.
+  - `review`: kept but **not** billed, because of `bill_number_taken`, `wrong_series`, `item_missing`, `payments_differ`,
+    `billed_online` or `not_stored`.
+  - `unreadable`: not in the expected form and not kept, so the device must hold on to it.
+- **Sales to check.** `GET /staff/devices/offline-sales` (owners and managers, optional `branch_id`) lists the sales with something to
+  look at that nobody has dealt with; `attention=false` lists all. `POST /staff/devices/offline-sales/{id}/resolve` with a `note`
+  (3 to 500 characters) marks one as dealt with. It does not create a bill.
 
 ## Subscription billing
 

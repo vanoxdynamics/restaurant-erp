@@ -1,14 +1,13 @@
 import re
 import secrets
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
-from urllib.parse import quote, urlencode
 
 from fastapi import BackgroundTasks
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -16,7 +15,7 @@ from sqlalchemy.orm import selectinload
 from app.core.audit import record_audit
 from app.core.auth import CurrentUser, require_branch_access, resolve_approver, resolve_branch_id
 from app.core.business import KITCHEN_MODE_NONE, KITCHEN_MODE_SCREEN
-from app.core.clock import utcnow
+from app.core.clock import business_date, utcnow
 from app.core.entitlements import get_entitlements
 from app.core.config import settings
 from app.core.enums import (
@@ -38,7 +37,7 @@ from app.core.lookups import get_or_404
 from app.core.money import ZERO, q
 from app.core.numbering import next_document_number
 from app.core.pagination import PageParams, paginate
-from app.models.billing import Bill, Payment
+from app.models.billing import Bill, BillRefund, Payment
 from app.models.customers import Customer
 from app.models.kots import KOT
 from app.models.floor import Branch, DiningTable
@@ -46,6 +45,7 @@ from app.models.orders import Order, OrderItem
 from app.models.staff import StaffUser
 from app.modules.billing import receipt as receipts
 from app.modules.billing.tax import TaxLine, compute_bill
+from app.modules.billing.upi import upi_request
 from app.modules.business.service import bill_name, load_with_logo, logo_data_url
 from app.modules.inventory.service import deduct_for_order
 from app.modules.kots.service import make_kots
@@ -53,6 +53,7 @@ from app.modules.orders.service import load_order, set_table_status, set_table_v
 from app.modules.staff.service import get_open_shift
 from app.schemas.billing import (
     BillCreate,
+    BillRefundCreate,
     BillVoidRequest,
     PaymentCreate,
     PaymentReverse,
@@ -61,7 +62,7 @@ from app.schemas.billing import (
 )
 from app.worker.tasks import deduct_bom_recipe_inventory, send_manager_push_alert
 
-BILL_LOADERS = (selectinload(Bill.payments),)
+BILL_LOADERS = (selectinload(Bill.payments), selectinload(Bill.refunds))
 PAYABLE = (BillStatus.UNPAID.value, BillStatus.PARTIALLY_PAID.value)
 
 
@@ -142,6 +143,7 @@ async def generate_bill(
         status=BillStatus.UNPAID.value,
     )
     bill.payments = []
+    bill.refunds = []
     db.add(bill)
     try:
         await db.flush()
@@ -301,30 +303,16 @@ async def process_split_payment(
     return await load_bill(db, bill.id)
 
 
-async def upi_payment_request(db: AsyncSession, user: CurrentUser, bill_id: uuid.UUID) -> dict:
+async def upi_payment_request(db: AsyncSession, user: CurrentUser, bill_id: uuid.UUID, amount: Optional[Decimal] = None) -> dict:
     """
-    Build a UPI intent for the remaining balance. The cashier records the payment with the UTR
+    Build a UPI intent for the remaining balance (or `amount` of it). The cashier records the payment with the UTR
     as reference_id; automatic confirmation needs a PSP webhook (not implemented).
     """
     bill = await get_bill(db, user, bill_id)
     if bill.status not in PAYABLE:
         raise InvalidTransition(f"Bill is {bill.status}", details={"status": bill.status})
     branch = await get_or_404(db, Branch, bill.branch_id)
-    if not branch.upi_vpa:
-        raise ValidationFailed("UPI is not configured for this branch", code="upi_not_configured")
-
-    amount = bill.balance_due
-    params = {
-        "pa": branch.upi_vpa,
-        "pn": branch.upi_payee_name or branch.name,
-        "am": f"{amount:.2f}",
-        "cu": "INR",
-        "tr": bill.bill_number,
-        "tn": f"Bill {bill.bill_number}",
-    }
-    url = "upi://pay?" + urlencode(params, quote_via=quote)
-    return {"bill_id": bill.id, "bill_number": bill.bill_number, "amount": amount,
-            "upi_intent_url": url, "qr_payload": url}
+    return {"bill_id": bill.id, "bill_number": bill.bill_number, **upi_request(branch, bill.bill_number, bill.balance_due, amount)}
 
 
 async def void_bill(
@@ -494,6 +482,8 @@ async def reverse_terminal_payment(
     if payment.status != PaymentStatus.SUCCESS.value or payment.provider == "manual":
         raise InvalidTransition("Only approved card or UPI terminal payments can be reversed", code="not_reversible",
                                 details={"status": payment.status, "provider": payment.provider})
+    if bill.refunded_amount > ZERO:
+        raise Conflict("Money was already refunded on this bill, so its payments can no longer be reversed", code="bill_refunded")
     approver_id = await resolve_approver(db, user, bill.branch_id, payload.approver_pin, redis_client)
     if payload.check_only:
         return payment, bill
@@ -523,6 +513,70 @@ async def reverse_terminal_payment(
     await commit(db)
     bill = await load_bill(db, bill.id)
     return next(p for p in bill.payments if p.id == payment.id), bill
+
+
+# --- refunds ----------------------------------------------------------------------------------------------------------------
+
+
+async def refund_bill(
+    db: AsyncSession, user: CurrentUser, bill_id: uuid.UUID, payload: BillRefundCreate, idempotency_key: Optional[str] = None,
+    background: Optional[BackgroundTasks] = None, redis_client=None,
+) -> Bill:
+    """
+    Record money given back on a paid bill, all of it or part. Needs a manager and is audited. The bill stays paid (its sale
+    belongs to its own day); the refund has a credit note number and counts on the day it is made, cash leaving that day's drawer.
+    """
+    bill = await load_bill(db, bill_id, for_update=True)
+    require_branch_access(user, bill.branch_id)
+    if bill.status != BillStatus.PAID.value:
+        raise Conflict("Only a paid bill can be refunded", code="not_refundable", details={"status": bill.status})
+    left = q(bill.paid_amount - bill.refunded_amount)
+    if payload.amount > left:
+        raise ValidationFailed("The refund is more than what is left on this bill", code="refund_too_large",
+                               details={"refundable": str(left)})
+    approver_id = await resolve_approver(db, user, bill.branch_id, payload.approver_pin, redis_client)
+    branch = await get_or_404(db, Branch, bill.branch_id)
+    shift = await get_open_shift(db, user.id) if payload.refund_mode == PaymentMode.CASH else None
+    refund = BillRefund(
+        branch_id=bill.branch_id, bill_id=bill.id, refund_number=await next_document_number(db, branch, "credit_note"),
+        business_date=business_date(branch.timezone), refund_mode=payload.refund_mode.value, amount=payload.amount,
+        reference_id=payload.reference_id, reason=payload.reason, refunded_by_id=user.staff_id, approved_by_id=approver_id,
+        shift_id=shift.id if shift else None, idempotency_key=idempotency_key,
+    )
+    bill.refunds.append(refund)
+    bill.refunded_amount = q(bill.refunded_amount + payload.amount)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise Conflict("This refund was already recorded", code="duplicate_refund") from exc
+    record_audit(
+        db, branch_id=bill.branch_id, action=AuditAction.BILL_REFUND, actor_id=user.id, approver_id=approver_id,
+        entity_type="bill", entity_id=bill.id, amount=payload.amount,
+        details={"bill_number": bill.bill_number, "refund_number": refund.refund_number, "mode": refund.refund_mode,
+                 "reference": refund.reference_id, "reason": payload.reason},
+    )
+    queue_event(db, bill.branch_id, Topic.BILLING, "bill.refunded", bill.id,
+                {"bill_number": bill.bill_number, "amount": str(payload.amount)})
+    await commit(db)
+    if background is not None:
+        background.add_task(send_manager_push_alert, bill.branch_id, "Bill refunded",
+                            f"{bill.bill_number}: ₹{payload.amount} refunded by {user.full_name}: {payload.reason}",
+                            {"bill_id": str(bill.id)})
+    return await load_bill(db, bill.id)
+
+
+async def refund_cash_source(db: AsyncSession, *, branch_id: uuid.UUID, since: Optional[datetime],
+                             shift_id: Optional[uuid.UUID]) -> Decimal:
+    """Cash refunds leave the drawer (see app/core/cash.py)."""
+    stmt = select(func.coalesce(func.sum(BillRefund.amount), 0)).where(BillRefund.refund_mode == PaymentMode.CASH.value)
+    if shift_id is not None:
+        stmt = stmt.where(BillRefund.shift_id == shift_id)
+    else:
+        stmt = stmt.where(BillRefund.branch_id == branch_id)
+        if since is not None:
+            stmt = stmt.where(BillRefund.created_at >= since)
+    return -Decimal(await db.scalar(stmt) or 0)
 
 
 # --- printed customer bill ---------------------------------------------------------------------------------------------------
@@ -559,4 +613,5 @@ async def build_receipt(db: AsyncSession, user: CurrentUser, bill_id: uuid.UUID)
         payments=[receipts.ReceiptPayment(mode=p.payment_mode, amount=p.amount, reference=p.reference_id)
                   for p in bill.payments if p.status == PaymentStatus.SUCCESS.value],
         balance_due=bill.balance_due,
+        refunds=[receipts.ReceiptPayment(mode=r.refund_mode, amount=r.amount, reference=r.refund_number) for r in bill.refunds],
     )

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Badge, colors, radii, spacing, typography } from '@repo/shared-ui';
+import { Badge, Button, colors, radii, spacing, typography } from '@repo/shared-ui';
 import { formatPaiseToRupees, getOccupancyTime } from '@repo/shared-utils';
 import { useOpenTakeaways } from '@repo/api-client';
 import { QueryState } from '../components/QueryState';
@@ -11,17 +11,19 @@ import { saleTitle } from './QuickSaleScreen';
 export interface OpenSalesProps {
   onBack: () => void;
   onOpenBill: (orderId: string, title: string) => void;
+  /** The day's bills, paid ones too (to refund or print again). */
+  onAllBills: () => void;
 }
 
 /** Sales saved but not paid yet (the customer stepped away, or a bill is waiting): tap one to finish it. */
-export const OpenSalesScreen: React.FC<OpenSalesProps> = ({ onBack, onOpenBill }) => {
+export const OpenSalesScreen: React.FC<OpenSalesProps> = ({ onBack, onOpenBill, onAllBills }) => {
   const device = useDeviceStore((s) => s.device)!;
   const query = useOpenTakeaways(device.branchId);
   const sales = (query.data ?? []).filter((o) => o.order_type === 'counter_sale');
 
   return (
     <View style={styles.container}>
-      <TopBar title="Open bills" subtitle={device.branchName} onBack={onBack} />
+      <TopBar title="Open bills" subtitle={device.branchName} onBack={onBack} right={<Button title="All bills" variant="secondary" size="sm" onPress={onAllBills} />} />
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} />}

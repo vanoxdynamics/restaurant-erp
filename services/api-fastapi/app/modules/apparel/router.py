@@ -3,6 +3,7 @@
 import uuid
 from datetime import date
 from enum import StrEnum
+from decimal import Decimal
 from typing import List, Optional
 
 import redis.asyncio as aioredis
@@ -62,7 +63,7 @@ from app.schemas.apparel import (
     VariantLookupRead,
     VariantUpdate,
 )
-from app.schemas.billing import PrintRowRead
+from app.schemas.billing import PrintRowRead, UPIQRRead
 from app.schemas.common import Page
 
 router = APIRouter(
@@ -329,6 +330,15 @@ async def list_sales(
 @router.get("/sales/{sale_id}", response_model=ApparelSaleRead)
 async def get_sale(sale_id: uuid.UUID, user: CurrentUser = Depends(cashiers), db: AsyncSession = Depends(get_db)):
     return await sales.get_sale(db, user, sale_id)
+
+
+@router.get("/sales/{sale_id}/upi-qr", response_model=UPIQRRead)
+async def upi_qr(
+    sale_id: uuid.UUID, amount: Optional[Decimal] = Query(default=None, gt=0, max_digits=10, decimal_places=2),
+    user: CurrentUser = Depends(cashiers), db: AsyncSession = Depends(get_db),
+):
+    """A UPI payment link and its QR for the balance due, or `amount` of it. Nothing is recorded as paid."""
+    return await sales.tenders.upi_request(db, user, sale_id, amount)
 
 
 @router.post("/sales/{sale_id}/payments", response_model=ApparelPaymentResult)

@@ -18,7 +18,7 @@ from app.core.enums import AuditAction, BillStatus, OrderItemStatus, PaymentMode
 from app.core.lookups import get_or_404
 from app.core.money import ZERO, q
 from app.models.audit import AuditLog
-from app.models.billing import Bill, Payment
+from app.models.billing import Bill, BillRefund, Payment
 from app.models.catalog import Category, MenuItem
 from app.models.floor import Branch
 from app.models.orders import Order, OrderItem
@@ -69,11 +69,13 @@ async def _totals(db: AsyncSession, branch_ids: Sequence[uuid.UUID], start: date
             AuditLog.branch_id.in_(branch_ids), AuditLog.action_type.in_(_LOSS_ACTIONS),
             func.date(AuditLog.created_at).between(start, end))
     )).one()
+    refunds = await db.scalar(select(func.coalesce(func.sum(BillRefund.amount), 0)).where(
+        BillRefund.branch_id.in_(branch_ids), BillRefund.business_date.between(start, end)))
     net = q(Decimal(net))
     return OverviewTotals(
         net_sales=net, gross_sales=q(Decimal(gross)), discounts=q(Decimal(discount)), tax=q(Decimal(cgst) + Decimal(sgst)),
         bills=bills, average_bill=q(net / bills) if bills else ZERO, guests=int(guests),
-        cancellations=loss_count, cancelled_amount=q(Decimal(losses)),
+        cancellations=loss_count, cancelled_amount=q(Decimal(losses)), refunds=q(Decimal(refunds or 0)),
     )
 
 

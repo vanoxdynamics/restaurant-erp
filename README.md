@@ -89,6 +89,7 @@ Run from `services/api-fastapi` as `python -m app.cli <command>`:
 - [docs/api.md](docs/api.md) — auth, idempotency, errors, WebSockets, terminal payments, subscription billing
 - [docs/operations.md](docs/operations.md) — deployment checklist, alerts, key rotation, incidents, RLS checks
 - [docs/hosting-console.md](docs/hosting-console.md) — server and platform-console hosting
+- [docs/hosting-web.md](docs/hosting-web.md) — web portal and web tills: building, hosting, billing without internet
 - [docs/retail-modules/](docs/retail-modules/00-foundation.md) — apparel and hardware modules
 - [docs/pos-devices/02-pinelabs-integration.md](docs/pos-devices/02-pinelabs-integration.md) — Pine Labs
 

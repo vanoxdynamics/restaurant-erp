@@ -33,6 +33,11 @@ import {
   CloudPaymentState,
   Bill,
   BillPayment,
+  BillRefund,
+  BillRefundInput,
+  PaymentScope,
+  UnfinishedPayment,
+  UpiQr,
   BoardTicket,
   OrderDetail,
   OrderLine,
@@ -68,6 +73,9 @@ import {
   DeviceSetupCode,
   TemporaryPassword,
   OfflineLease,
+  OfflinePackDetails,
+  OfflineSaleRecord,
+  OfflineSaleResult,
   OfflineSettings,
   OfflineSettingsUpdate,
   StaffUser,
@@ -77,6 +85,7 @@ import {
   CardMachine,
   CardMachineInput,
   CardTransaction,
+  CardMachineProvider,
 } from './types';
 
 // ---------------------------------------------------------------------------
@@ -94,6 +103,13 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/** Statuses a gateway gives while the server behind it is down or restarting. */
+const GATEWAY_DOWN = new Set([502, 503, 504]);
+
+/** The request got no answer from our server: no connection, a timeout, or only a gateway in front of a server that is down. */
+export const isUnreachable = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 0 || GATEWAY_DOWN.has(error.status));
 
 /**
  * The 403 codes that mean the whole business is locked: the operator suspended or cancelled it, or its subscription ran out.
@@ -276,7 +292,7 @@ function adaptCategory(raw: Raw): Category {
   };
 }
 
-const AUDIT_HIGH_RISK = new Set(['kot_void', 'bill_void', 'high_discount', 'cash_variance', 'login_lockout']);
+const AUDIT_HIGH_RISK = new Set(['kot_void', 'bill_void', 'bill_refund', 'payment_reverse', 'high_discount', 'cash_variance', 'login_lockout']);
 
 function rupees(value: unknown): string {
   return `₹${Math.round(Number(value ?? 0)).toLocaleString('en-IN')}`;
@@ -294,6 +310,10 @@ function describeAudit(raw: Raw): string {
       return `Cancelled ${d.item ?? 'item'} on ${d.order_number ?? 'order'}`;
     case 'bill_void':
       return `Voided bill ${d.bill_number ?? ''}${d.reason ? ` — ${d.reason}` : ''}`.trim();
+    case 'bill_refund':
+      return `Refunded ${rupees(raw.amount)} (${d.mode ?? 'cash'}) on ${d.bill_number ?? 'bill'}${d.reason ? ` — ${d.reason}` : ''}`;
+    case 'payment_reverse':
+      return `Reversed a terminal payment on ${d.bill_number ?? d.sale_number ?? 'a bill'}${d.reason ? ` — ${d.reason}` : ''}`;
     case 'high_discount':
       return `Discount ${rupees(raw.amount)} on ${d.bill_number ?? 'bill'} (subtotal ${rupees(d.subtotal)})`;
     case 'table_transfer':
@@ -427,6 +447,28 @@ function adaptOfflineSettings(raw: Raw): OfflineSettings {
   };
 }
 
+function adaptOfflineSale(raw: Raw): OfflineSaleRecord {
+  return {
+    id: raw.id,
+    branch_id: raw.branch_id,
+    device_id: raw.device_id,
+    bill_number: raw.bill_number,
+    sold_at: raw.sold_at,
+    received_at: raw.received_at,
+    grand_total_paise: toPaise(raw.grand_total),
+    status: raw.status,
+    issues: raw.issues ?? [],
+    lines: (raw.payload?.lines ?? []).map((l: Raw) => ({
+      name: l.name, variant_name: l.variant_name ?? undefined, quantity: Number(l.quantity), unit: l.unit, line_total_paise: toPaise(l.line_total),
+    })),
+    payments: (raw.payload?.payments ?? []).map((p: Raw) => ({
+      payment_mode: p.payment_mode, amount_paise: toPaise(p.amount), reference_id: p.reference_id ?? undefined,
+    })),
+    resolved_at: raw.resolved_at ?? undefined,
+    resolution: raw.resolution ?? undefined,
+  };
+}
+
 function adaptCustomer(raw: Raw): Customer {
   return {
     id: raw.id,
@@ -533,8 +575,20 @@ function adaptBill(raw: Raw): Bill {
     discount_paise: toPaise(raw.discount_amount),
     grand_total_paise: toPaise(raw.grand_total),
     paid_paise: toPaise(raw.paid_amount),
+    refunded_paise: toPaise(raw.refunded_amount ?? 0),
     balance_due_paise: toPaise(raw.balance_due),
     settled_at: raw.settled_at ?? undefined,
+    refunds: (raw.refunds ?? []).map(
+      (r: Raw): BillRefund => ({
+        id: r.id,
+        refund_number: r.refund_number,
+        refund_mode: r.refund_mode,
+        amount_paise: toPaise(r.amount),
+        reference_id: r.reference_id ?? undefined,
+        reason: r.reason,
+        created_at: r.created_at,
+      }),
+    ),
     payments: (raw.payments ?? []).map(
       (p: Raw): BillPayment => ({
         id: p.id,
@@ -551,6 +605,10 @@ function adaptBill(raw: Raw): Bill {
     created_at: raw.created_at,
   };
 }
+
+const adaptBranch = (b: Raw): BranchSummary => ({
+  id: b.id, name: b.name, code: b.code, is_active: b.is_active, upi_vpa: b.upi_vpa ?? undefined, upi_payee_name: b.upi_payee_name ?? undefined,
+});
 
 function adaptPrintable(reference: string, raw: Raw): PrintablePage {
   return {
@@ -575,6 +633,7 @@ const adaptTotals = (t: Raw): OverviewTotals => ({
   guests: t.guests,
   cancellations: t.cancellations,
   cancelled_paise: toPaise(t.cancelled_amount),
+  refunds_paise: toPaise(t.refunds ?? 0),
 });
 
 function adaptOverview(raw: Raw): BusinessOverview {
@@ -650,6 +709,8 @@ export interface ApiClientOptions {
    * in a row (requests already on their way), so the handler must not mind being called again.
    */
   onAccessBlocked?: (error: AccessBlockedError) => void;
+  /** After every request: whether our server answered it at all (a refusal is an answer). */
+  onReach?: (reached: boolean) => void;
 }
 
 /** How long any API call may take before it is abandoned (see `request`). */
@@ -705,12 +766,14 @@ export class RestaurantApiClient {
   private token?: string;
   private onUnauthorized?: () => void;
   private onAccessBlocked?: (error: AccessBlockedError) => void;
+  private onReach?: (reached: boolean) => void;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? 'http://localhost:8000').replace(/\/$/, '');
     this.token = options.token;
     this.onUnauthorized = options.onUnauthorized;
     this.onAccessBlocked = options.onAccessBlocked;
+    this.onReach = options.onReach;
   }
 
   configure(options: ApiClientOptions) {
@@ -718,10 +781,24 @@ export class RestaurantApiClient {
     if ('token' in options) this.token = options.token;
     if (options.onUnauthorized) this.onUnauthorized = options.onUnauthorized;
     if (options.onAccessBlocked) this.onAccessBlocked = options.onAccessBlocked;
+    if (options.onReach) this.onReach = options.onReach;
   }
 
   setToken(token?: string) {
     this.token = token;
+  }
+
+  /** A quick question to the server that needs no sign-in: is it there? Never throws. */
+  async ping(timeoutMs = 4000): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return (await fetch(`${this.baseUrl}/health`, { signal: controller.signal, cache: 'no-store' })).ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -790,6 +867,7 @@ export class RestaurantApiClient {
       });
       text = response.status === 204 ? '' : await response.text();
     } catch {
+      this.onReach?.(false);
       if (controller?.signal.aborted) {
         throw new ApiError(0, 'timeout', 'The server is taking too long to answer. Check the connection and try again.');
       }
@@ -797,6 +875,8 @@ export class RestaurantApiClient {
     } finally {
       if (timer) clearTimeout(timer);
     }
+
+    this.onReach?.(!GATEWAY_DOWN.has(response.status));
 
     if (response.status === 204) return undefined as T;
     if (options.text && response.ok) return text as T;
@@ -895,6 +975,52 @@ export class RestaurantApiClient {
     };
   }
 
+  /** The shop's details for billing without the internet. Device token only, like the lease. */
+  async getOfflinePack(deviceToken: string): Promise<OfflinePackDetails> {
+    const raw = await this.request<Raw>('GET', '/staff/devices/offline-pack', {
+      headers: { 'X-Device-Token': deviceToken },
+      anonymous: true,
+      timeoutMs: 10000,
+    });
+    return {
+      business_name: raw.business_name,
+      logo_data_url: raw.logo_data_url ?? undefined,
+      branch_name: raw.branch_name,
+      branch_code: raw.branch_code,
+      address: raw.address ?? undefined,
+      phone: raw.phone ?? undefined,
+      gstin: raw.gstin ?? undefined,
+      timezone: raw.timezone,
+      upi_vpa: raw.upi_vpa ?? undefined,
+      upi_payee_name: raw.upi_payee_name ?? undefined,
+      financial_year: raw.financial_year,
+      last_number: raw.last_number,
+    };
+  }
+
+  /** Hand over sales made without the internet (at most 50). Safe to repeat: the server keeps each sale once. */
+  async sendOfflineSales(deviceToken: string, sales: unknown[]): Promise<OfflineSaleResult[]> {
+    return this.request<OfflineSaleResult[]>('POST', '/staff/devices/offline-sales', {
+      body: { sales },
+      headers: { 'X-Device-Token': deviceToken },
+      anonymous: true,
+      timeoutMs: 60000,
+    });
+  }
+
+  /** Owners and managers: the branch's offline sales, newest first; `attention` leaves only those that need a look. */
+  async listOfflineSales(branchId?: string, attention = false): Promise<OfflineSaleRecord[]> {
+    const rows = await this.request<Raw[]>('GET', '/staff/devices/offline-sales', {
+      query: { branch_id: branchId, attention: String(attention) },
+    });
+    return rows.map(adaptOfflineSale);
+  }
+
+  /** Mark an offline sale as dealt with, saying what was done. The sale itself does not change. */
+  async resolveOfflineSale(id: string, note: string): Promise<OfflineSaleRecord> {
+    return adaptOfflineSale(await this.request<Raw>('POST', `/staff/devices/offline-sales/${id}/resolve`, { body: { note } }));
+  }
+
   /** The linked tablet's branch as it is now: its name changes when an owner renames it in the admin app. */
   async getDeviceBranch(deviceToken: string): Promise<{ branch_id: string; branch_name: string; branch_code: string }> {
     return this.request('GET', '/staff/auth/device', { headers: { 'X-Device-Token': deviceToken }, anonymous: true, timeoutMs: 10000 });
@@ -954,13 +1080,19 @@ export class RestaurantApiClient {
 
   async getBranches(): Promise<BranchSummary[]> {
     const rows = await this.request<Raw[]>('GET', '/floor/branches');
-    return rows.map((b) => ({ id: b.id, name: b.name, code: b.code, is_active: b.is_active }));
+    return rows.map(adaptBranch);
   }
 
   /** Renames a branch (owners only). Its code, used in bill numbers, stays the same. */
   async renameBranch(branchId: string, name: string): Promise<BranchSummary> {
-    const b = await this.request<Raw>('PATCH', `/floor/branches/${branchId}`, { body: { name: name.trim() } });
-    return { id: b.id, name: b.name, code: b.code, is_active: b.is_active };
+    return adaptBranch(await this.request<Raw>('PATCH', `/floor/branches/${branchId}`, { body: { name: name.trim() } }));
+  }
+
+  /** Sets the UPI ID the bill's QR pays into (owners only). An empty ID switches the QR off. */
+  async updateBranchUpi(branchId: string, upi: { vpa: string; payeeName: string }): Promise<BranchSummary> {
+    return adaptBranch(await this.request<Raw>('PATCH', `/floor/branches/${branchId}`, {
+      body: { upi_vpa: upi.vpa.trim(), upi_payee_name: upi.payeeName.trim() },
+    }));
   }
 
   // ---- Floor ---------------------------------------------------------------------
@@ -1060,8 +1192,8 @@ export class RestaurantApiClient {
   }
 
   /** The branch's card/UPI payments from Pine Labs and Worldline together, newest first. */
-  async getCardTransactions(branchId: string, limit = 100): Promise<CardTransaction[]> {
-    const raw = await this.request<{ items: Raw[] }>('GET', '/card-transactions', { query: { branch_id: branchId, limit } });
+  async getCardTransactions(branchId: string, limit = 100, provider?: CardMachineProvider): Promise<CardTransaction[]> {
+    const raw = await this.request<{ items: Raw[] }>('GET', '/card-transactions', { query: { branch_id: branchId, limit, provider } });
     return raw.items.map(({ amount, ...rest }) => ({ ...rest, amount_paise: toPaise(amount) }) as CardTransaction);
   }
 
@@ -1282,9 +1414,11 @@ export class RestaurantApiClient {
     idempotencyKey?: string;
     /** The device's own id for the sale (8-64 of A-Z a-z 0-9 _ -): sent again, it returns the first order. */
     clientSaleId?: string;
+    timeoutMs?: number;
   }): Promise<OrderDetail> {
     return adaptOrder(
       await this.request<Raw>('POST', '/orders', {
+        timeoutMs: input.timeoutMs,
         idempotent: input.idempotencyKey ?? true,
         body: {
           order_type: input.orderType,
@@ -1363,6 +1497,50 @@ export class RestaurantApiClient {
     return live ? adaptBill(live) : null;
   }
 
+  /** A branch's bills of one business day, newest first. */
+  async listBills(branchId: string, businessDate: string): Promise<Bill[]> {
+    const page = await this.request<Page<Raw>>('GET', '/billing/bills', { query: { branch_id: branchId, business_date: businessDate, limit: 200 } });
+    return page.items.map(adaptBill);
+  }
+
+  /** Cancels an unpaid bill: its order opens again to be changed and billed. Needs a manager. */
+  async voidBill(billId: string, reason: string, approverPin?: string): Promise<Bill> {
+    return adaptBill(await this.request<Raw>('POST', `/billing/bills/${billId}/void`, { body: { reason, approver_pin: approverPin || undefined } }));
+  }
+
+  /** Records money already given back on a paid bill. Needs a manager. Safe to retry with the same key. */
+  async refundBill(billId: string, refund: BillRefundInput, idempotencyKey: string): Promise<Bill> {
+    return adaptBill(await this.request<Raw>('POST', `/billing/bills/${billId}/refunds`, {
+      idempotent: idempotencyKey,
+      body: {
+        amount: toRupees(refund.amount_paise), refund_mode: refund.refund_mode, reference_id: refund.reference_id || undefined,
+        reason: refund.reason, approver_pin: refund.approver_pin || undefined,
+      },
+    }));
+  }
+
+  /** The QR a guest scans to pay `amountPaise` to the branch's UPI ID. `id` is the bill's, or the shop sale's. */
+  async getUpiQr(scope: PaymentScope, id: string, amountPaise: number): Promise<UpiQr> {
+    const raw = await this.request<Raw>('GET', scope === 'billing' ? `/billing/bills/${id}/upi-qr` : `/${scope}/sales/${id}/upi-qr`, {
+      query: { amount: toRupees(amountPaise) },
+    });
+    return { amount_paise: toPaise(raw.amount), payee: raw.payee, qr_rows: raw.qr_rows };
+  }
+
+  /** Card/UPI terminal payments of the branch still without a result, oldest first. */
+  async getUnfinishedPayments(): Promise<UnfinishedPayment[]> {
+    const rows = await this.request<Raw[]>('GET', '/billing/unfinished-payments');
+    return rows.map((r) => ({
+      id: r.id, scope: r.scope, number: r.number, payment_mode: r.payment_mode, amount_paise: toPaise(r.amount),
+      billing_ref_no: r.billing_ref_no, can_check: r.can_check, created_at: r.created_at,
+    }));
+  }
+
+  /** Settles an unfinished payment from its charge slip, whichever module it belongs to. */
+  async resolvePayment(scope: PaymentScope, paymentId: string, outcome: TerminalOutcome): Promise<void> {
+    await this.request<Raw>('POST', scope === 'billing' ? `/billing/payments/${paymentId}/complete` : `/${scope}/payments/${paymentId}/terminal/complete`, { body: outcome });
+  }
+
   /** Bill an order. Safe to retry with the same key. */
   async generateBill(orderId: string, idempotencyKey: string, discount?: BillDiscount): Promise<Bill> {
     const body: Raw = { order_id: orderId };
@@ -1415,7 +1593,7 @@ export class RestaurantApiClient {
    * Work on a pending card/UPI payment through Pine Labs' cloud: `send` it to the terminal, `check` how it went (an approved or
    * failed answer is recorded by the server), or `cancel` it. `scope` is the module that owns the payment.
    */
-  async pinelabsCloud(scope: 'billing' | 'apparel', paymentId: string, action: 'send' | 'check' | 'cancel'): Promise<CloudPaymentState> {
+  async pinelabsCloud(scope: PaymentScope, paymentId: string, action: 'send' | 'check' | 'cancel'): Promise<CloudPaymentState> {
     const raw = await this.request<Raw>('POST', `/${scope}/payments/${paymentId}/cloud/${action}`);
     return { state: raw.state, message: raw.message };
   }
@@ -1717,6 +1895,12 @@ export class RestaurantApiClient {
         card_paise: toPaise(z.card_collected),
         upi_paise: toPaise(z.upi_collected),
         total_paise: toPaise(z.cash_collected) + toPaise(z.card_collected) + toPaise(z.upi_collected),
+      },
+      refunds: {
+        cash_paise: toPaise(z.cash_refunded ?? 0),
+        card_paise: toPaise(z.card_refunded ?? 0),
+        upi_paise: toPaise(z.upi_refunded ?? 0),
+        total_paise: toPaise(z.total_refunds ?? 0),
       },
       voided_orders_count: z.voided_orders_count + z.voided_bills_count,
       voided_amount_paise: 0,

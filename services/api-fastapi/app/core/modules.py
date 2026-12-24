@@ -17,7 +17,7 @@ class ModuleKey(StrEnum):
     ANALYTICS = "analytics"  # live KPIs, sales breakdowns, Z-reports, audit log
     KDS = "kds"  # kitchen screen, ticket statuses and kitchen staff; without it the kitchen works from printed slips
     INVENTORY = "inventory"  # stock on hand per branch, purchases, adjustments and low-stock alerts
-    OFFLINE_BILLING = "offline_billing"  # counter devices keep billing in cash while the internet is down
+    OFFLINE_BILLING = "offline_billing"  # counter devices keep billing while the internet is down
     APPAREL = "apparel"  # dress shop: products in sizes and colours, stock, counter sales, shift and day reports
     APPAREL_RETURNS = "apparel_returns"  # dress shop: returns, exchanges, credit notes and store credit
     APPAREL_LABELS = "apparel_labels"  # dress shop: barcode sticker sheets
@@ -55,7 +55,7 @@ MODULES: Dict[ModuleKey, ModuleDef] = {
     ),
     ModuleKey.OFFLINE_BILLING: ModuleDef(
         ModuleKey.OFFLINE_BILLING, "Offline billing",
-        "Counter devices keep billing in cash when the internet is down, and send the sales later", COUNTER,
+        "Counter devices keep billing when the internet is down (cash, UPI QR, card slips), and send the sales later", COUNTER,
         depends_on=(ModuleKey.POS,),
     ),
     ModuleKey.APPAREL: ModuleDef(

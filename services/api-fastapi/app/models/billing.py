@@ -24,6 +24,7 @@ class Bill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             name="ck_bills_non_negative",
         ),
         CheckConstraint("discount_amount <= subtotal", name="ck_bills_discount_le_subtotal"),
+        CheckConstraint("refunded_amount >= 0 AND refunded_amount <= paid_amount", name="ck_bills_refunded"),
     )
 
     branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("branches.id"), nullable=False, index=True)
@@ -38,6 +39,8 @@ class Bill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     discount_approved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("staff_users.id"), nullable=True)
     grand_total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     paid_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"), server_default="0")
+    # Given back after payment. The bill stays `paid`: the sale happened on its day, and the refund counts on the day it is made.
+    refunded_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0.00"), server_default="0", nullable=False)
     status: Mapped[str] = mapped_column(String(30), default=BillStatus.UNPAID.value, index=True)
     settled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     voided_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("staff_users.id"), nullable=True)
@@ -47,6 +50,10 @@ class Bill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     payments: Mapped[List["Payment"]] = relationship(
         "Payment", back_populates="bill", cascade="save-update, merge", lazy="raise",
         order_by="Payment.created_at",
+    )
+    refunds: Mapped[List["BillRefund"]] = relationship(
+        "BillRefund", back_populates="bill", cascade="save-update, merge", lazy="raise",
+        order_by="BillRefund.created_at",
     )
 
     @property
@@ -80,3 +87,30 @@ class Payment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     provider_meta: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
 
     bill: Mapped["Bill"] = relationship("Bill", back_populates="payments", lazy="raise")
+
+
+class BillRefund(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Money given back on a paid bill, numbered as a credit note. Never edited or deleted."""
+    __tablename__ = "bill_refunds"
+    __table_args__ = (
+        UniqueConstraint("branch_id", "refund_number", name="uq_bill_refunds_branch_number"),
+        Index("uq_bill_refunds_idempotency", "bill_id", "idempotency_key", unique=True,
+              postgresql_where=text("idempotency_key IS NOT NULL")),
+        enum_check("bill_refunds", "refund_mode", PaymentMode),
+        CheckConstraint("amount > 0", name="ck_bill_refunds_amount"),
+    )
+
+    branch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("branches.id"), nullable=False, index=True)
+    bill_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("bills.id"), nullable=False, index=True)
+    refund_number: Mapped[str] = mapped_column(String(50), nullable=False)
+    business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)  # the day the money went back
+    refund_mode: Mapped[str] = mapped_column(String(30), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    reference_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    refunded_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("staff_users.id"), nullable=True)
+    approved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("staff_users.id"), nullable=True)
+    shift_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("shifts.id"), nullable=True, index=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+    bill: Mapped["Bill"] = relationship("Bill", back_populates="refunds", lazy="raise")

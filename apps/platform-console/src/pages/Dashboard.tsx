@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type Dashboard, type PineLabsCloudStatus } from '../api';
+import { api, type Dashboard, type PineLabsCloudStatus, type WorldlineStatus } from '../api';
 import { date, label, money, relativeDays } from '../format';
 import { Badge, ErrorBox, Loading, PageHead } from '../ui';
 
@@ -59,7 +60,7 @@ export function DashboardPage() {
       <div className="grid cols-2" style={{ marginTop: 16 }}>
         <BusinessTypes counts={data.organizations_by_category ?? {}}
           name={(k) => categories.data?.categories.find((c) => c.key === k)?.name ?? label(k)} />
-        <PaymentsIntegration status={data.integrations?.pinelabs_cloud} />
+        <PaymentsIntegration pine={data.integrations?.pinelabs_cloud} worldline={data.integrations?.worldline} />
       </div>
 
       <div className="grid cols-2" style={{ marginTop: 16 }}>
@@ -131,26 +132,69 @@ function BusinessTypes({ counts, name }: { counts: NonNullable<Dashboard['organi
   );
 }
 
-/** Pine Labs cloud (card and UPI on the shop's terminal) is set up once for the platform, in the API server's environment. */
-function PaymentsIntegration({ status }: { status: PineLabsCloudStatus | undefined }) {
+/** Card and UPI providers are set up once for the platform, in the API server's environment; this shows which are connected. */
+function PaymentsIntegration({ pine, worldline }: { pine: PineLabsCloudStatus | undefined; worldline: WorldlineStatus | undefined }) {
+  const [provider, setProvider] = useState<'pinelabs' | 'worldline'>('pinelabs');
+  const status = provider === 'pinelabs' ? pine : worldline;
   return (
     <section className="card">
-      <div className="card-head"><h2>Card &amp; UPI payments</h2></div>
-      {!status ? <div className="empty">Status not reported by this API version.</div> : (
-        <>
-          <p style={{ marginTop: 0 }}>
-            <strong>Pine Labs cloud</strong>{' '}
-            {status.configured ? <Badge value="configured" tone="good" /> : <Badge value="not configured" tone="warn" />}{' '}
-            <Badge value={status.environment === 'uat' ? 'UAT (test)' : 'production'} tone={status.environment === 'uat' ? 'info' : undefined} />
-          </p>
-          {status.configured
-            ? <p className="muted">Counters without a paired terminal send card and UPI payments through the cloud. Requests under {money(status.min_amount)} are taken in cash.</p>
-            : <p className="muted">Card and UPI through the cloud fail until these are set in the API server's environment: {status.missing.map((m) => <code key={m} style={{ marginRight: 6 }}>{m}</code>)}</p>}
-          {status.configured && status.environment === 'uat' && (
-            <div className="alert warn" role="status" style={{ marginBottom: 0 }}>Payments go to the Pine Labs UAT server: no real money moves. Point the base URL at production before going live.</div>
-          )}
-        </>
-      )}
+      <div className="card-head">
+        <h2>Card &amp; UPI payments</h2>
+        <div role="tablist" aria-label="Payment provider" style={{ display: 'flex', gap: 6 }}>
+          {(['pinelabs', 'worldline'] as const).map((p) => (
+            <button key={p} type="button" role="tab" aria-selected={provider === p} className={provider === p ? 'btn' : 'btn secondary'} onClick={() => setProvider(p)}>
+              {p === 'pinelabs' ? 'Pine Labs' : 'Worldline'}
+            </button>
+          ))}
+        </div>
+      </div>
+      {!status ? <div className="empty">Status not reported by this API version.</div> : provider === 'pinelabs'
+        ? <PineLabsPanel status={pine!} /> : <WorldlinePanel status={worldline!} />}
     </section>
+  );
+}
+
+function Missing({ names }: { names: string[] }) {
+  return <>{names.map((m) => <code key={m} style={{ marginRight: 6 }}>{m}</code>)}</>;
+}
+
+function PineLabsPanel({ status }: { status: PineLabsCloudStatus }) {
+  return (
+    <>
+      <p style={{ marginTop: 0 }}>
+        <strong>Pine Labs cloud</strong>{' '}
+        {status.configured ? <Badge value="configured" tone="good" /> : <Badge value="not configured" tone="warn" />}{' '}
+        <Badge value={status.environment === 'uat' ? 'UAT (test)' : 'production'} tone={status.environment === 'uat' ? 'info' : undefined} />
+      </p>
+      {status.configured
+        ? <p className="muted">Counters without a paired terminal send card and UPI payments through the cloud. Requests under {money(status.min_amount)} are taken in cash.</p>
+        : <p className="muted">Card and UPI through the cloud fail until these are set in the API server's environment: <Missing names={status.missing} /></p>}
+      {status.configured && status.environment === 'uat' && (
+        <div className="alert warn" role="status" style={{ marginBottom: 0 }}>Payments go to the Pine Labs UAT server: no real money moves. Point the base URL at production before going live.</div>
+      )}
+    </>
+  );
+}
+
+function WorldlinePanel({ status }: { status: WorldlineStatus }) {
+  return (
+    <>
+      <p style={{ marginTop: 0 }}>
+        <strong>Worldline</strong>{' '}
+        {status.configured ? <Badge value="card endpoint on" tone="good" /> : <Badge value="not configured" tone="warn" />}{' '}
+        {status.configured && (status.upi_configured ? <Badge value="UPI endpoint on" tone="good" /> : <Badge value="UPI off" tone="warn" />)}
+      </p>
+      {!status.configured
+        ? <p className="muted">Worldline cannot report payments until this is set in the API server's environment: <Missing names={status.missing} /></p>
+        : (
+          <>
+            <p className="muted">
+              Terminals post each payment to the server. Mapped to branches: {status.terminals_mapped} terminal{status.terminals_mapped === 1 ? '' : 's'}, {status.merchants_mapped} merchant ID{status.merchants_mapped === 1 ? '' : 's'}
+              {' '}(more can be linked per branch under Card machines in the admin app). {status.ip_restricted ? 'Only allowed IP addresses can post.' : 'Any IP address can post: set WORLDLINE_ALLOWED_IPS to restrict it.'}
+            </p>
+            {!status.upi_configured && <p className="muted" style={{ marginBottom: 0 }}>UPI / BharatQR notifications need: <Missing names={status.upi_missing} /></p>}
+          </>
+        )}
+    </>
   );
 }

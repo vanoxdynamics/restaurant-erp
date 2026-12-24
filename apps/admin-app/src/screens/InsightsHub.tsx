@@ -13,7 +13,12 @@ import { PaymentsScreen } from './PaymentsScreen';
 export type InsightsView = 'overview' | 'reports' | 'customers' | 'accounts' | 'outstanding' | 'payments';
 
 /** Insights: the end-of-day reports (Daily reports), the business over time (Trends), card machine payments (Payments) and who buys (Customers), one switch apart. */
-export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: InsightsView) => void }> = ({ view, onChangeView }) => {
+export const InsightsHub: React.FC<{
+  view: InsightsView;
+  onChangeView: (view: InsightsView) => void;
+  /** The web portal's side menu lists each view, so it needs no switch here. */
+  hideSwitch?: boolean;
+}> = ({ view, onChangeView, hideSwitch = false }) => {
   // A dress shop's reports come from its own module: the day report replaces the Z-report, and sales by product and size over a
   // date range replace the trends, which read restaurant orders and bills.
   // A hardware shop's the same way, plus its customer accounts (khata) and what is owed.
@@ -23,7 +28,7 @@ export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: In
   const shopReports = apparel || hardware;
   return (
   <View style={styles.container}>
-    <View style={styles.segmentWrapper}>
+    {hideSwitch ? null : <View style={styles.segmentWrapper}>
       <View style={styles.segmented} accessibilityRole="tablist">
         {([
           ['reports', 'Daily reports'],
@@ -43,7 +48,7 @@ export const InsightsHub: React.FC<{ view: InsightsView; onChangeView: (view: In
           </Pressable>
         ))}
       </View>
-    </View>
+    </View>}
     <View style={{ flex: 1 }}>{view === 'overview'
       ? (apparel ? <ApparelProductSales /> : hardware ? <HardwareProductSales /> : <InsightsScreen />)
       : view === 'reports' ? (apparel ? <ApparelDayReport /> : hardware ? <HardwareDayReport /> : <ZReportsScreen />)

@@ -53,7 +53,7 @@ export const TopBar: React.FC<TopBarProps> = ({ title, subtitle, onBack, right }
           </Text>
         )}
         <Pressable
-          onPress={lock}
+          onPress={() => lock()}
           accessibilityRole="button"
           accessibilityLabel={`Lock (signed in as ${user?.full_name ?? 'staff'})`}
           style={({ pressed }) => [styles.lock, pressed ? { backgroundColor: colors.surfaceBorder } : null]}

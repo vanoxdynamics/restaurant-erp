@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     PINELABS_USER_ID: str = ""
     PINELABS_TIMEOUT_SECONDS: float = 15.0
     PINELABS_MIN_AMOUNT: Decimal = Decimal("1")  # Pine Labs: no terminal request under Rs 1
+    PINELABS_SWEEP_INTERVAL_SECONDS: int = 60  # how often the worker checks payments left without an answer
 
     # Worldline terminals post each transaction to us (see modules/worldline). An empty token switches the endpoint off.
     WORLDLINE_PUSH_TOKEN: str = ""  # secret part of the URL given to Worldline: 32+ characters, never commit it
@@ -213,6 +214,8 @@ class Settings(BaseSettings):
             raise ValueError("PLATFORM_COOKIE_SECURE must be true outside development/test")
         if self.DEBUG:
             raise ValueError("DEBUG must be false outside development/test")
+        if self.is_production and self.PINELABS_MERCHANT_ID and "uat" in self.PINELABS_CLOUD_BASE_URL.lower():
+            raise ValueError("PINELABS_CLOUD_BASE_URL is Pine Labs' test server: set the production address")
         return self
 
     @property

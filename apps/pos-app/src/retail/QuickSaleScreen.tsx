@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -13,13 +13,19 @@ import {
 } from 'react-native';
 import { Button, colors, fonts, Modal, radii, spacing, typography } from '@repo/shared-ui';
 import { formatPaiseToRupees } from '@repo/shared-utils';
-import { ApiError, apiClient, CartLine, MenuItem, newIdempotencyKey, useCatalog, useCreateOrder, useEntitlements, useOpenTakeaways, useStock } from '@repo/api-client';
+import { ApiError, apiClient, CartLine, isUnreachable, MenuItem, newIdempotencyKey, useCatalog, useCreateOrder, useEntitlements, useOpenTakeaways, useStock } from '@repo/api-client';
 import { formatQuantity, roundQuantity, useBusiness } from '../business';
 import { Icon } from '../components/Icon';
 import { CashDayBanner, cashButtonLabel, useCounterCashDay } from '../components/CashDayBanner';
 import { ItemOptionsSheet, StepButton } from '../components/ItemOptionsSheet';
 import { QueryState } from '../components/QueryState';
 import { TopBar } from '../components/TopBar';
+import { useConnection } from '../offline/connection';
+import { OfflineBanner } from '../offline/OfflineBanner';
+import { useKeepShop } from '../offline/OfflineKeeper';
+import { OfflinePaySheet } from '../offline/OfflinePaySheet';
+import { useOfflineMode } from '../offline/useOfflineMode';
+import { useSessionStore } from '../stores/sessionStore';
 import { WeightSheet } from './WeightSheet';
 import { usePrintQueueStore } from '../printing/printQueue';
 import { useCartStore } from '../stores/cartStore';
@@ -27,6 +33,8 @@ import { useDeviceStore } from '../stores/deviceStore';
 
 /** The quick sale's cart lives in the shared cart store under this key, so it survives a trip to another screen. */
 const CART = 'quick-sale';
+/** With offline billing the customer does not wait the usual 20 seconds for a server that is not there. */
+const PATIENCE_MS = 8000;
 
 export interface QuickSaleProps {
   /** The sale was saved as an order: take it to the bill screen. */
@@ -71,6 +79,14 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
   const [saleKey, setSaleKey] = useState(newIdempotencyKey);
   const searchRef = useRef<TextInputInstance>(null);
 
+  useKeepShop();
+  const { online, offline, enabled: mayBillOffline, savedAt } = useOfflineMode();
+  const offlineSession = useSessionStore((s) => s.offline);
+  const lock = useSessionStore((s) => s.lock);
+  const [offlinePay, setOfflinePay] = useState(false);
+  // The sheet keeps the sale it was opened with: the cart is emptied as soon as the sale is saved.
+  const [offlineSale, setOfflineSale] = useState<{ id: string; cart: CartLine[] }>({ id: '', cart: [] });
+
   const categories = catalogQuery.data ?? [];
   const allItems = useMemo(() => categories.flatMap((c) => c.items).filter((i) => i.is_active), [categories]);
   const activeCategoryId = categoryId ?? categories[0]?.id;
@@ -85,6 +101,17 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
   const count = cart.length;
   const total = cart.reduce((n, l) => n + lineTotal(l), 0);
   const openSales = (openQuery.data ?? []).length;
+
+  // Someone the till let in by itself has no session on the server. Between two sales, once it is back, they sign in properly.
+  useEffect(() => {
+    if (online && offlineSession && !count && !offlinePay) lock('The internet is back. Enter your PIN to carry on.');
+  }, [online, offlineSession, count, offlinePay, lock]);
+
+  const billOffline = () => {
+    setCartOpen(false);
+    setOfflineSale({ id: saleKey, cart });
+    setOfflinePay(true);
+  };
 
   const changed = () => {
     setSaleKey(newIdempotencyKey());
@@ -126,6 +153,10 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
       return;
     }
     if (!settings.barcode || /\s/.test(code)) return;
+    if (offline) {
+      setMessage({ text: `No item saved on this till has the barcode ${code}.`, error: true });
+      return;
+    }
     try {
       const found = await apiClient.lookupBarcode(code);
       pick(found);
@@ -140,13 +171,23 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
   const bill = async () => {
     if (!count) return;
     setMessage(null);
+    if (offline) {
+      if (mayBillOffline) billOffline();
+      else setMessage({ text: 'No internet connection. The sale can be billed when it is back.', error: true });
+      return;
+    }
     try {
-      const order = await createOrder.mutateAsync({ orderType: 'counter_sale', guestCount: 1, items: cart, idempotencyKey: saleKey });
+      const order = await createOrder.mutateAsync({ orderType: 'counter_sale', guestCount: 1, items: cart, idempotencyKey: saleKey,
+        clientSaleId: saleKey, timeoutMs: mayBillOffline ? PATIENCE_MS : undefined });
       clear(CART);
       setSaleKey(newIdempotencyKey());
       setCartOpen(false);
       onBill(order.id, saleTitle(order));
     } catch (e) {
+      if (mayBillOffline && isUnreachable(e) && !(await useConnection.getState().check())) {
+        billOffline();
+        return;
+      }
       setMessage({ text: e instanceof ApiError ? e.message : 'Could not save the sale. Try again.', error: true });
     }
   };
@@ -211,15 +252,16 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
         subtitle={device.branchName}
         right={
           <View style={styles.topActions}>
-            <Button title={openSales ? `Open bills (${openSales})` : 'Open bills'} variant="secondary" size="sm" onPress={onOpenBills} />
+            <Button title={openSales ? `Open bills (${openSales})` : 'Open bills'} variant="secondary" size="sm" onPress={onOpenBills} disabled={offline} />
             {wide ? (
               <Button title="Printer" variant="secondary" size="sm" onPress={onPrinter} icon={<Icon name="printer" size={14} color={colors.text} />} />
             ) : null}
-            <Button title={cashButtonLabel(cashDay?.status)} variant="secondary" size="sm" onPress={onDayEnd} />
+            <Button title={cashButtonLabel(cashDay?.status)} variant="secondary" size="sm" onPress={onDayEnd} disabled={offline} />
           </View>
         }
       />
-      <CashDayBanner onPress={onDayEnd} />
+      <OfflineBanner />
+      {offline ? null : <CashDayBanner onPress={onDayEnd} />}
       {failedPrints > 0 ? (
         <Pressable onPress={onPrinter} style={styles.alert} accessibilityRole="button">
           <Icon name="alert-triangle" size={16} color={colors.danger} />
@@ -255,6 +297,9 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
               </Pressable>
             ) : null}
           </View>
+          {offline && savedAt ? (
+            <Text style={styles.message}>Prices as of {new Date(savedAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</Text>
+          ) : null}
           {message ? <Text style={[styles.message, message.error ? { color: colors.danger } : null]}>{message.text}</Text> : null}
 
           {!search ? (
@@ -273,14 +318,14 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
             </ScrollView>
           ) : null}
 
-          <QueryState query={catalogQuery} isEmpty={items.length === 0} emptyText={search ? 'No items match.' : `No ${words.items.toLowerCase()} yet.`}>
+          <QueryState query={{ ...catalogQuery, isError: catalogQuery.isError && !catalogQuery.data }} isEmpty={items.length === 0} emptyText={search ? 'No items match.' : `No ${words.items.toLowerCase()} yet.`}>
             <ScrollView contentContainerStyle={styles.grid} keyboardShouldPersistTaps="handled">
               {items.map((item) => {
                 const soldOut = !item.is_available_86;
                 const weighed = item.sold_by_weight && settings.weighed_items;
                 const price = item.variants.length ? Math.min(...item.variants.map((v) => v.price_paise)) : item.base_price_paise;
                 const inCart = cart.filter((l) => l.item_id === item.id).reduce((n, l) => n + (weighed ? 1 : l.quantity), 0);
-                const stock = hasInventory && !soldOut ? stockByItem.get(item.id) : undefined;
+                const stock = hasInventory && !offline && !soldOut ? stockByItem.get(item.id) : undefined;
                 const stockText = !stock ? null : stock.is_out ? 'Out of stock' : `${formatQuantity(stock.quantity, item.unit)} left`;
                 return (
                   <Pressable
@@ -331,6 +376,16 @@ export const QuickSaleScreen: React.FC<QuickSaleProps> = ({ onBill, onOpenBills,
         </Modal>
       ) : null}
 
+      <OfflinePaySheet
+        visible={offlinePay}
+        saleId={offlineSale.id}
+        cart={offlineSale.cart}
+        onClose={() => setOfflinePay(false)}
+        onSold={() => {
+          clear(CART);
+          setSaleKey(newIdempotencyKey());
+        }}
+      />
       <ItemOptionsSheet
         item={optionsItem}
         onClose={() => setOptionsItem(null)}

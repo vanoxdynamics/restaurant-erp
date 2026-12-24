@@ -57,6 +57,7 @@ class Receipt:
     grand_total: Decimal
     payments: List[ReceiptPayment] = field(default_factory=list)
     balance_due: Decimal = Decimal("0.00")
+    refunds: List[ReceiptPayment] = field(default_factory=list)  # reference: the credit note number
     token: Optional[int] = None
     business_name: Optional[str] = None  # the business's own name for bills; the branch name prints under it
     logo_data_url: Optional[str] = None  # printed above everything on the HTML bill
@@ -136,6 +137,9 @@ def receipt_rows(receipt: Receipt, paper_mm: int = 80) -> List[PrintRow]:
         for p in receipt.payments:
             label = f"Paid {p.mode.upper()}" + (f" {clean(p.reference)}" if p.reference else "")
             rows += [("normal", "left", t) for t in _amount_lines(label, money(p.amount), width)]
+    for r in receipt.refunds:
+        label = f"Refunded {r.mode.upper()}" + (f" {clean(r.reference)}" if r.reference else "")
+        rows += [("bold", "left", t) for t in _amount_lines(label, "-" + money(r.amount), width)]
     if receipt.balance_due > 0:
         rows += [("bold", "left", t) for t in pair("Balance due", money(receipt.balance_due), width)]
     rows.append(rule)

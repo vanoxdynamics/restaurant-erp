@@ -1,8 +1,15 @@
 # Plan: offline billing as a module that can be switched on and off
 
-Status: **phase 1 (groundwork) built; no offline billing yet.** Written 13 Nov 2026 against the code on `platform-admin-console`.
-Phase 1 is described in [06-offline-phase-1-spec.md](06-offline-phase-1-spec.md) and in `docs/api.md`, "Devices and offline
-groundwork". Phases 2 to 6 are not started.
+Status, 24 Dec 2026: **phases 1 to 4 built for the web till; not yet used by a real shop.** Phase 5 (the pilot) is next. The plan below is
+from 13 Nov 2026. How it works now is in `docs/api.md`, "Devices and offline billing", and `docs/hosting-web.md`, section 5.
+
+What was built differently from this plan:
+
+- **O2, payments:** besides cash, an offline bill can be paid by UPI QR (the cashier confirms the money arrived) or by card with the slip
+  number typed in. Automatic Pine Labs charges still wait for the internet. One payment per offline bill.
+- **O9, storage:** the browser's own database (IndexedDB), not SQLite. The **Android app does not bill offline yet**: phase 3 on a Pine
+  Labs device is still open.
+- **Customer** details are not taken offline.
 
 ## Summary
 

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
+import { OwnerSignInLink } from '../components/OwnerSignInLink';
 import { Button, colors, fonts, Input, radii, spacing, typography } from '@repo/shared-ui';
 import { ApiError } from '@repo/api-client';
 import { useDeviceStore } from '../stores/deviceStore';
@@ -50,6 +51,7 @@ export const DeviceSetupScreen: React.FC = () => {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <Button title="Link device" size="lg" onPress={submit} loading={busy} disabled={!ready} />
+        <OwnerSignInLink />
       </View>
     </KeyboardAvoidingView>
   );

@@ -614,6 +614,8 @@ async def test_dashboard_counts_and_recurring_revenue(client, db, ops, pro):
     pl = d["integrations"]["pinelabs_cloud"]
     assert set(pl) == {"configured", "missing", "environment", "min_amount"}
     assert pl["environment"] in {"uat", "production"} and all(m.startswith("PINELABS_") for m in pl["missing"])
+    wl = d["integrations"]["worldline"]
+    assert set(wl) == {"configured", "missing", "upi_configured", "upi_missing", "ip_restricted", "terminals_mapped", "merchants_mapped"}
 
 
 class FakeSocket:

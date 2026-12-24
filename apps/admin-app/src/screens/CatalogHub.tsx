@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, radii, spacing, fontFace } from '@repo/shared-ui';
 import { useEntitlements } from '@repo/api-client';
@@ -10,15 +10,16 @@ import { StockScreen as HardwareStockScreen } from './hardware/StockScreen';
 import { MenuBuilderScreen } from './MenuBuilder';
 import { StockScreen } from './StockScreen';
 
-type CatalogView = 'items' | 'stock' | 'labels';
+export type CatalogView = 'items' | 'stock' | 'labels';
 
 /**
  * The Menu tab. A business with the `inventory` module gets a switch between its items and their stock; everyone else sees the
- * item editor alone, as before.
+ * item editor alone, as before. In the web portal the side menu is the switch.
  */
-export const CatalogHub: React.FC = () => {
+export const CatalogHub: React.FC<{ view: CatalogView; onChangeView: (view: CatalogView) => void; hideSwitch?: boolean }> = ({
+  view, onChangeView: setView, hideSwitch = false,
+}) => {
   const entitlements = useEntitlements().data;
-  const [view, setView] = useState<CatalogView>('items');
   // Dress and hardware shops keep their catalogue and stock in their own modules (stock needs no `inventory` module there).
   const apparel = entitlements?.category === 'apparel';
   const hardware = entitlements?.category === 'hardware';
@@ -27,7 +28,7 @@ export const CatalogHub: React.FC = () => {
 
   return (
     <View style={styles.container}>
-      <View style={styles.segmentWrapper}>
+      {hideSwitch ? null : <View style={styles.segmentWrapper}>
         <View style={styles.segmented} accessibilityRole="tablist">
           {([
             ['items', apparel || hardware ? 'Products' : shop ? 'Items' : 'Menu'],
@@ -45,7 +46,7 @@ export const CatalogHub: React.FC = () => {
             </Pressable>
           ))}
         </View>
-      </View>
+      </View>}
       <View style={{ flex: 1 }}>
         {hardware
           ? view === 'stock' ? <HardwareStockScreen /> : <HardwareProductsScreen />
